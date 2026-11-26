@@ -1707,7 +1707,7 @@ static int CountSorted( const CUtlVector<unsigned int> &v, unsigned int x )
 	return n;
 }
 
-// ---- dead servers in an old list. Every download (oof.lv, GitHub) or own-key run replaces
+// ---- dead servers in an old list. Every download of the ready list or own-key run replaces
 // steam_servers.txt, so a fresh list is clean. When every source has been down for days the list
 // only ages: steam_servers_seen.txt remembers the last day each server answered us, and the days
 // a refresh worked (20+ answers: not a day without internet). Once the list is 3+ days old, a
