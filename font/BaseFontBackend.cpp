@@ -17,6 +17,7 @@ GNU General Public License for more details.
 #include <math.h>
 #include "Utils.h"
 #include "miniutl/utlbuffer.h"
+#include "BMPUtils.h"
 
 CBaseFont::CBaseFont()
 	: m_iTall(), m_iWeight(), m_iFlags(),
@@ -229,6 +230,16 @@ CBaseFont::~CBaseFont()
 {
 	if( m_szTextureName[0] != 0 )
 		EngFuncs::PIC_Free( m_szTextureName );
+	FOR_EACH_VEC( m_lazyPages, i )
+	{
+		if( m_lazyPages[i].tex )
+		{
+			char name[300];
+			snprintf( name, sizeof( name ), "#%s_extra%d_font.bmp", m_szTextureName[0] == '#' ? m_szTextureName + 1 : m_szTextureName, i );
+			EngFuncs::PIC_Free( name );
+		}
+		delete m_lazyPages[i].bmp;
+	}
 }
 
 void CBaseFont::GetCharABCWidths( int ch, int &a, int &b, int &c )
@@ -510,10 +521,15 @@ int CBaseFont::DrawCharacter(int ch, Point pt, int charH, const unsigned int col
 		}
 	}
 
+	if( m_bLazyDirty )
+		FlushLazyPages();
+
 	CBaseFont::glyph_t find( ch );
 	int idx = m_glyphs.Find( find );
+	if( !m_glyphs.IsValidIndex( idx ) && ch >= 0x80 && AddLazyGlyph( ch ))
+		idx = m_glyphs.Find( find ); // drawn from the next frame on
 
-	if( m_glyphs.IsValidIndex( idx ) )
+	if( m_glyphs.IsValidIndex( idx ) && m_glyphs[idx].texture )
 	{
 		CBaseFont::glyph_t &glyph = m_glyphs[idx];
 
@@ -550,6 +566,91 @@ int CBaseFont::DrawCharacter(int ch, Point pt, int charH, const unsigned int col
 	}
 #endif
 	return width;
+}
+
+#define LAZY_PAGE_SIZE 512
+#define LAZY_MAX_PAGES 8
+
+bool CBaseFont::AddLazyGlyph( int ch )
+{
+	if( !HasChar( ch ))
+		return false;
+	const int height = GetHeight();
+	const int tempW = Q_max( GetMaxCharWidth(), m_iTall * 2 ) + GetEfxOffset() * 2;
+	if( height + 2 > LAZY_PAGE_SIZE || tempW > LAZY_PAGE_SIZE )
+		return false;
+
+	if( !m_lazyPages.Count() || m_lazyPages.Tail().y + height + 1 > LAZY_PAGE_SIZE )
+	{
+		if( m_lazyPages.Count() >= LAZY_MAX_PAGES )
+			return false;
+		lazypage_t pg = { new CBMP( LAZY_PAGE_SIZE, LAZY_PAGE_SIZE ), 0, 0, 0, false, 0 };
+		memset( pg.bmp->GetTextureData(), 0, pg.bmp->GetTextureDataSize());
+		m_lazyPages.AddToTail( pg );
+	}
+
+	byte *temp = new byte[tempW * height * 4];
+	memset( temp, 0, tempW * height * 4 );
+	Size drawSize( 0, 0 );
+	GetCharRGBA( ch, Point( 0, 0 ), Size( tempW, height ), temp, drawSize );
+	int w = Q_max( 1, Q_min( drawSize.w, tempW ));
+
+	int pageIdx = m_lazyPages.Count() - 1;
+	lazypage_t *pg = &m_lazyPages[pageIdx];
+	if( pg->x + w > LAZY_PAGE_SIZE )
+	{
+		pg->x = 0;
+		pg->y += height + 1;
+		if( pg->y + height + 1 > LAZY_PAGE_SIZE )
+		{
+			delete[] temp;
+			return AddLazyGlyph( ch ) ; // the next call starts a new page
+		}
+	}
+
+	// the bitmap is stored bottom-up
+	bmp_t *hdr = pg->bmp->GetBitmapHdr();
+	byte *rgb = pg->bmp->GetTextureData();
+	for( int y = 0; y < height; y++ )
+	{
+		byte *dst = &rgb[(( hdr->height - 1 - ( pg->y + y )) * hdr->width + pg->x ) * 4];
+		memcpy( dst, &temp[y * tempW * 4], w * 4 );
+	}
+	delete[] temp;
+
+	glyph_t glyph( ch );
+	glyph.rect.left = pg->x;
+	glyph.rect.right = pg->x + w;
+	glyph.rect.top = pg->y;
+	glyph.rect.bottom = pg->y + height;
+	glyph.page = pageIdx;
+	glyph.texture = 0; // after the page is uploaded
+	m_glyphs.Insert( glyph );
+
+	pg->x += w + 1;
+	if( !pg->dirty ) { pg->dirty = true; pg->dirtyTime = uiStatic.realTime; }
+	m_bLazyDirty = true;
+	return true;
+}
+
+// upload changed pages once per frame (not once per new character)
+void CBaseFont::FlushLazyPages()
+{
+	bool still = false;
+	FOR_EACH_VEC( m_lazyPages, i )
+	{
+		lazypage_t &pg = m_lazyPages[i];
+		if( !pg.dirty ) continue;
+		if( pg.dirtyTime == uiStatic.realTime ) { still = true; continue; }
+		char name[300];
+		snprintf( name, sizeof( name ), "#%s_extra%d_font.bmp", m_szTextureName[0] == '#' ? m_szTextureName + 1 : m_szTextureName, i );
+		if( pg.tex ) EngFuncs::PIC_Free( name );
+		pg.tex = pg.bmp->Upload( name );
+		pg.dirty = false;
+		for( int g = m_glyphs.FirstInorder(); m_glyphs.IsValidIndex( g ); g = m_glyphs.NextInorder( g ))
+			if( m_glyphs[g].page == i ) m_glyphs[g].texture = pg.tex;
+	}
+	m_bLazyDirty = still;
 }
 
 #define CACHED_FONT_IDENT \

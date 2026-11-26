@@ -232,6 +232,10 @@ void UI_ShowMessageBox( const char *text )
 
 	Q_strncpy( msg, text, sizeof( msg ));
 
+	// connection rejected, kicked or banned: the loading dialog's error layout, like GameUI
+	if( !strncmp( msg, "^3Server message^7", 18 ) && UI_ConnectionProgress_Error( msg ))
+		return;
+
 	if( !UI_IsVisible() )
 	{
 		UI_Main_Menu();

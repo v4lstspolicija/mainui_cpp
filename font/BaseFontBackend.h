@@ -19,6 +19,8 @@ GNU General Public License for more details.
 // #include "port.h" // defines XASH_MOBILE_PLATFORM
 #include "BaseMenu.h"
 #include "utlrbtree.h"
+#include "utlvector.h"
+class CBMP;
 
 // #ifdef XASH_MOBILE_PLATFORM
 #if defined(__ANDROID__) || TARGET_OS_IPHONE || defined(XASH_SAILFISH) || defined(MAINUI_FONT_SCALE)
@@ -120,9 +122,10 @@ private:
 
 	struct glyph_t
 	{
-		glyph_t() : ch( 0 ), texture( 0 ), rect() { }
-		glyph_t( int ch ) : ch( ch ), texture( 0 ), rect() { }
+		glyph_t() : ch( 0 ), texture( 0 ), rect(), page( -1 ) { }
+		glyph_t( int ch ) : ch( ch ), texture( 0 ), rect(), page( -1 ) { }
 		int ch;
+		int page; // -1: the main texture, else one of m_lazyPages
 		HIMAGE texture;
 		wrect_t rect;
 
@@ -144,6 +147,14 @@ private:
 	};
 
 	CUtlRBTree<glyph_t, int> m_glyphs;
+
+	// characters outside the preloaded ranges (Chinese server names...) are drawn into
+	// extra textures the first time they're needed
+	struct lazypage_t { CBMP *bmp; HIMAGE tex; int x, y; bool dirty; int dirtyTime; };
+	CUtlVector<lazypage_t> m_lazyPages;
+	bool m_bLazyDirty = false;
+	bool AddLazyGlyph( int ch );
+	void FlushLazyPages();
 	CUtlRBTree<abc_t, int>   m_ABCCache;
 
 	char m_szTextureName[256];

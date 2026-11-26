@@ -39,6 +39,13 @@ file(GLOB MAINUI_FONT_RENDER_SOURCES "font/*.cpp")
 file(GLOB MAINUI_SOURCES "miniutl/*.cpp" "*.cpp")
 
 add_library(menu SHARED ${MAINUI_CONTROLS_SOURCES} ${MAINUI_MENUS_SOURCES} ${MAINUI_FONT_RENDER_SOURCES} ${MAINUI_SOURCES} ${CMAKE_SOURCE_DIR}/common/interface.cpp)
+if(APPLE)
+	# HTML / web page MOTDs in a real web view (menus/client/MOTDWeb.mm)
+	enable_language(OBJCXX)
+	target_sources(menu PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/menus/client/MOTDWeb.mm)
+	set_source_files_properties(${CMAKE_CURRENT_SOURCE_DIR}/menus/client/MOTDWeb.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+	target_link_libraries(menu "-framework WebKit" "-framework AppKit")
+endif()
 
 if(NOT WIN32 AND NOT MINGW)
 	add_compile_options(-Wall -Wextra -Wno-unused-parameter -Wno-unused-variable)

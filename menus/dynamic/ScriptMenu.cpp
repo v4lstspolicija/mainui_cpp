@@ -528,6 +528,35 @@ void UI_ApplyServerSettings()
 	CSCR_FreeList( vars );
 }
 
+// the same settings as commands, run after "map": the game library registers its cvars when the
+// server starts and they take its defaults then (mp_flashlight 0: the flashlight was off in a New
+// game whatever the dialog said)
+void UI_ServerSettingsCommands( char *buf, size_t size )
+{
+	int count = 0;
+	scrvardef_t *vars = CSCR_LoadDefaultCVars( "settings.scr", &count );
+	size_t len = 0;
+
+	buf[0] = 0;
+	for( scrvardef_t *var = vars; var; var = var->next )
+	{
+		// a value with quotes or ';' would break the line: those stay as set before
+		if( strpbrk( var->value, "\";\n" ) || strpbrk( var->name, " \";\n" ))
+			continue;
+		if( !strcmp( var->name, "maxplayers" )) // set before "map", can't change in a game
+			continue;
+		int n = snprintf( buf + len, size - len, "%s \"%s\";", var->name, var->value );
+		if( n < 0 || (size_t)n >= size - len )
+		{
+			buf[len] = 0;
+			break;
+		}
+		len += n;
+	}
+	if( vars )
+		CSCR_FreeList( vars );
+}
+
 const char *UI_GetScriptCvar( const char *name )
 {
 	if( menu_serveroptions && menu_serveroptions->m_pVars )
@@ -564,4 +593,12 @@ bool UI_AdvUserOptions_IsAvailable()
 bool UI_AdvServerOptions_IsAvailable()
 {
 	return menu_serveroptions->m_pVars != NULL;
+}
+
+// Steam-style dialogs share the already loaded script variable lists
+scrvardef_t *UI_GetScriptVars( bool server )
+{
+	if( server )
+		return menu_serveroptions ? menu_serveroptions->m_pVars : NULL;
+	return menu_useroptions ? menu_useroptions->m_pVars : NULL;
 }

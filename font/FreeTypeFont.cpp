@@ -34,6 +34,8 @@ CFreeTypeFont::CFreeTypeFont() : CBaseFont(),
 
 CFreeTypeFont::~CFreeTypeFont()
 {
+	for( int i = 0; i < 3; i++ )
+		if( m_fallback[i] ) FT_Done_Face( m_fallback[i] );
 }
 
 bool CFreeTypeFont::Create(const char *name, int tall, int weight, int blur, float brighten, int outlineSize, int scanlineOffset, float scanlineScale, int flags)
@@ -78,6 +80,13 @@ bool CFreeTypeFont::Create(const char *name, int tall, int weight, int blur, flo
 	FT_Set_Pixel_Sizes( face, 0, tall );
 	m_iAscent = PIXEL(face->size->metrics.ascender );
 	m_iHeight = PIXEL( face->size->metrics.height );
+	// make sure the cell also covers the rounded-up descent, otherwise glyphs that sit
+	// right at the bottom (Tahoma '_' at 12px) are clipped away completely
+	{
+		int descent = ( -face->size->metrics.descender + 63 ) >> 6;
+		if( m_iHeight < m_iAscent + descent + 1 )
+			m_iHeight = m_iAscent + descent + 1;
+	}
 	m_iMaxCharWidth = PIXEL(face->size->metrics.max_advance );
 
 	return true;
@@ -85,7 +94,8 @@ bool CFreeTypeFont::Create(const char *name, int tall, int weight, int blur, flo
 
 void CFreeTypeFont::GetCharRGBA(int ch, Point pt, Size sz, unsigned char *rgba, Size &drawSize )
 {
-	FT_UInt idx = FT_Get_Char_Index( face, ch );
+	FT_Face f = FaceFor( ch );
+	FT_UInt idx = FT_Get_Char_Index( f, ch );
 	FT_Error error;
 
 	{
@@ -93,13 +103,13 @@ void CFreeTypeFont::GetCharRGBA(int ch, Point pt, Size sz, unsigned char *rgba, 
 		GetCharABCWidths( ch, a, b, c );
 	}
 
-	if(( error = FT_Load_Glyph( face, idx, FT_LOAD_RENDER | FT_LOAD_TARGET_NORMAL )))
+	if(( error = FT_Load_Glyph( f, idx, FT_LOAD_RENDER | FT_LOAD_TARGET_NORMAL )))
 	{
 		Con_Printf( "Error in FT_Load_Glyph: %x\n", error );
 		return;
 	}
 
-	const FT_GlyphSlot slot = face->glyph;
+	const FT_GlyphSlot slot = f->glyph;
 
 	// see where we should start rendering
 	const int pushDown = m_iAscent - slot->bitmap_top;
@@ -163,7 +173,8 @@ void CFreeTypeFont::GetCharRGBA(int ch, Point pt, Size sz, unsigned char *rgba, 
 
 void CFreeTypeFont::GetCharABCWidthsNoCache(int ch, int &a, int &b, int &c)
 {
-	if( FT_Load_Char( face, ch, FT_LOAD_DEFAULT ) )
+	FT_Face f = FaceFor( ch );
+	if( FT_Load_Char( f, ch, FT_LOAD_DEFAULT ) )
 	{
 		a = 0;
 		b = PIXEL(face->bbox.xMax);
@@ -171,17 +182,46 @@ void CFreeTypeFont::GetCharABCWidthsNoCache(int ch, int &a, int &b, int &c)
 	}
 	else
 	{
-		a = PIXEL(face->glyph->metrics.horiBearingX);
-		b = PIXEL(face->glyph->metrics.width);
-		c = PIXEL(face->glyph->metrics.horiAdvance -
-			 face->glyph->metrics.horiBearingX -
-			 face->glyph->metrics.width);
+		a = PIXEL(f->glyph->metrics.horiBearingX);
+		b = PIXEL(f->glyph->metrics.width);
+		c = PIXEL(f->glyph->metrics.horiAdvance -
+			 f->glyph->metrics.horiBearingX -
+			 f->glyph->metrics.width);
 	}
 }
 
 bool CFreeTypeFont::HasChar(int ch) const
 {
-	return FT_Get_Char_Index( face, ch ) != 0;
+	return FT_Get_Char_Index( FaceFor( ch ), ch ) != 0;
+}
+
+FT_Face CFreeTypeFont::FaceFor( int ch ) const
+{
+	if( ch < 0x80 || !face || FT_Get_Char_Index( face, ch ))
+		return face;
+#ifdef __APPLE__
+	if( !m_bFallbackTried )
+	{
+		m_bFallbackTried = true;
+		static const char *files[3] =
+		{
+			"/System/Library/Fonts/Hiragino Sans GB.ttc",          // Chinese
+			"/System/Library/Fonts/Supplemental/Arial Unicode.ttf", // nearly everything else
+			"/System/Library/Fonts/AppleSDGothicNeo.ttc",          // Korean
+		};
+		for( int i = 0; i < 3; i++ )
+		{
+			if( FT_New_Face( m_Library, files[i], 0, &m_fallback[i] ))
+				m_fallback[i] = NULL;
+			else
+				FT_Set_Pixel_Sizes( m_fallback[i], 0, m_iTall );
+		}
+	}
+	for( int i = 0; i < 3; i++ )
+		if( m_fallback[i] && FT_Get_Char_Index( m_fallback[i], ch ))
+			return m_fallback[i];
+#endif
+	return face;
 }
 
 #endif // WIN32 && MAINUI_USE_FREETYPE

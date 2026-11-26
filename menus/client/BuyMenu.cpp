@@ -456,6 +456,38 @@ public:
 		UI_CloseClientMenu();
 	}
 };
+// "Auto buy ammo" as a button of the buy menu (same box, colours and font as AUTO-BUY / RE-BUY above it)
+// with a small tick square, not the old menu's checkbox picture that didn't belong here
+class CBuyMenuToggle : public CMenuCheckBox
+{
+public:
+	void VidInit() override
+	{
+		CMenuCheckBox::VidInit();
+		colorBase.SetDefault( uiPromptTextColor );
+	}
+	void Draw() override
+	{
+		bool hover = FBitSet( iFlags, QMF_HASMOUSEFOCUS ) || this == m_pParent->ItemAtCursor();
+		if( hover )
+			UI_FillRect( m_scPos, m_scSize, PackRGBA( 255, 0, 0, 64 ));
+		UI_DrawRectangleExt( m_scPos, m_scSize, uiInputTextColor, 1 );
+
+		int box = m_scSize.h / 2;
+		int inset = (int)( 8 * uiStatic.scaleX );
+		Point bp( m_scPos.x + inset, m_scPos.y + ( m_scSize.h - box ) / 2 );
+		UI_DrawRectangleExt( bp, Size( box, box ), uiInputTextColor, 1 );
+		if( bChecked )
+		{
+			int in = Q_max( 2, box / 4 );
+			UI_FillRect( bp.x + in, bp.y + in, box - in * 2, box - in * 2, uiPromptTextColor );
+		}
+		Point tp( bp.x + box + inset, m_scPos.y );
+		UI_DrawString( font, tp, Size( m_scSize.w - ( tp.x - m_scPos.x ), m_scSize.h ), szName,
+			hover ? uiColorWhite : (unsigned int)colorBase, m_scChSize, QM_LEFT, ETF_SHADOW | ETF_NOSIZELIMIT );
+	}
+};
+
 class CClientMainBuyMenu : public CClientWindow {
 public:
 	virtual void _Init() override;
@@ -466,7 +498,7 @@ public:
 private:
 	CMenuAction categoriesTitle;
 	CMenuBitmap columnDivider;
-	CMenuCheckBox autoFill;
+	CBuyMenuToggle autoFill;
 	int m_iTeam = TEAM_TERRORIST;
 };
 class CClientPistolsTMenu         : public CClientBaseBuyMenu { virtual void _Init() override; };
@@ -577,6 +609,7 @@ void CClientMainBuyMenu::_Init()
 
 	autoFill.szName = L( "Auto buy ammo" );
 	autoFill.pos = pt;
+	autoFill.size = Size( 250, 32 );
 	autoFill.SetCharSize( QM_SMALLERFONT );
 	autoFill.colorBase = uiPromptTextColor;
 	autoFill.LinkCvar( "ui_cs_autofill" );

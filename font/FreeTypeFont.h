@@ -47,6 +47,10 @@ public:
 	const char *GetBackendName() const override { return "ft2"; }
 private:
 	FT_Face face;
+	// characters the game font doesn't have (Chinese, Japanese, Korean...): macOS system fonts
+	FT_Face FaceFor( int ch ) const;
+	mutable FT_Face m_fallback[3] = {};
+	mutable bool m_bFallbackTried = false;
 	static FT_Library m_Library;
 	byte *m_pFontData;
 

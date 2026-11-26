@@ -128,9 +128,9 @@ void CMenuConnectionWarning::WriteSettings( const EPresets preset)
 }
 
 ADD_MENU3( menu_connectionwarning, CMenuConnectionWarning, UI_ConnectionWarning_f );
+void UI_ConnectionProgress_LostPackets( void );
 void UI_ConnectionWarning_f()
 {
-	if( !UI_IsVisible() )
-		UI_Main_Menu();
-	menu_connectionwarning->Show();
+	(void)menu_connectionwarning; // the old screen: not shown in the Steam-style menus
+	UI_ConnectionProgress_LostPackets();
 }

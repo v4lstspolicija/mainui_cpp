@@ -110,7 +110,7 @@ protected:
 	bool m_isOpen;
 	bool m_bKeyboardHighlight; // open list highlights the current value, not the item under the mouse cursor
 
-private:
+protected:
 	int IsNewStateByMouseClick();
 
 	CUtlVector<const char *> m_szNames;
@@ -154,7 +154,7 @@ public:
 		return m_Values.IsValidIndex( i ) ? m_Values[i] : nullptr;
 	}
 
-private:
+protected:
 	CUtlVector<const char *> m_Values;
 };
 
@@ -191,7 +191,7 @@ public:
 		return m_Values.IsValidIndex( i ) ? m_Values[i] : 0;
 	}
 
-private:
+protected:
 	CUtlVector<int> m_Values;
 };
 
@@ -228,7 +228,7 @@ public:
 		return m_Values.IsValidIndex( i ) ? m_Values[i] : 0;
 	}
 
-private:
+protected:
 	CUtlVector<float> m_Values;
 };
 

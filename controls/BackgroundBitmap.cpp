@@ -65,7 +65,25 @@ void CMenuBackgroundBitmap::VidInit()
 
 void CMenuBackgroundBitmap::DrawInGameBackground()
 {
-	UI_FillRect( m_scPos, m_scSize, uiColorBlack );
+	// the running game stays visible behind the menu (Esc while playing), with a light dark tint
+	// so the buttons read well: a bit darker on the left behind them, fading out to the right.
+	// ui_ingame_dim: 0 = no tint, 1 = darkest
+	static cvar_t *dim = NULL;
+	if( !dim ) dim = EngFuncs::CvarRegister( "ui_ingame_dim", "0.4", FCVAR_ARCHIVE );
+	float a = dim ? Q_max( 0.0f, Q_min( 1.0f, dim->value )) : 0.4f;
+	if( a <= 0.0f )
+		return;
+
+	UI_FillRect( 0, 0, ScreenWidth, ScreenHeight, PackRGBA( 0, 0, 0, (int)( a * 0.45f * 255 )));
+
+	const int steps = 48;
+	int w = (int)( ScreenWidth * 0.5f );
+	for( int i = 0; i < steps; i++ )
+	{
+		int x0 = w * i / steps, x1 = w * ( i + 1 ) / steps;
+		float f = 1.0f - (float)i / steps;
+		UI_FillRect( x0, 0, x1 - x0, ScreenHeight, PackRGBA( 0, 0, 0, (int)( a * 0.5f * 255 * f * f )));
+	}
 }
 
 void CMenuBackgroundBitmap::DrawColor()
@@ -108,6 +126,19 @@ void CMenuBackgroundBitmap::Draw()
 	{
 		DrawColor();
 		return;
+	}
+
+	// show the game behind the menu (Esc while playing), like Windows; switched on once
+	static bool s_bWorldChecked = false;
+	if( !s_bWorldChecked )
+	{
+		s_bWorldChecked = true;
+		EngFuncs::CvarRegister( "ui_renderworld_v2", "0", FCVAR_ARCHIVE );
+		if( EngFuncs::GetCvarFloat( "ui_renderworld_v2" ) == 0.0f )
+		{
+			EngFuncs::CvarSetValue( "ui_renderworld", 1.0f );
+			EngFuncs::CvarSetValue( "ui_renderworld_v2", 1.0f );
+		}
 	}
 
 	if( EngFuncs::ClientInGame() )
@@ -211,14 +242,7 @@ void CMenuBackgroundBitmap::Draw()
 	else
 		DrawSteamBackgroundLayout( p, xOffset, yOffset, xScale, yScale );
 
-	// print CS16Client version
-	char version[32];
-	int stringLen, charH;
-
-	snprintf( version, 32, "cs16-client build %s", EngFuncs::GetCvarString( "cscl_ver" ) );
-
-	EngFuncs::engfuncs.pfnDrawConsoleStringLen( version, &stringLen, &charH );
-	EngFuncs::engfuncs.pfnDrawConsoleString( stringLen * 0.05f, ScreenHeight - charH * 1.05f, version );
+	// no version text, like the Steam menu
 
 }
 

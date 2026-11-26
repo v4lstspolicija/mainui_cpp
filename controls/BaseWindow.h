@@ -54,6 +54,8 @@ public:
 
 	// Check current window is a root
 	virtual bool IsRoot() const { return false; }
+	// a window you can click past to the main menu or other windows (Steam-style dialogs, not message boxes)
+	virtual bool AllowsClickThrough() const { return false; }
 
 	// Hide current window and save changes
 	virtual void SaveAndPopMenu();

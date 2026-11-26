@@ -39,7 +39,7 @@ public:
 		SetTabName( m_pItems.Count() - 1, name );
 	}
 
-private:
+protected:
 	void DrawTab(Point pt, const char *name, bool isEnd , bool isSelected, bool isHighlighted);
 
 	Size m_szTab;

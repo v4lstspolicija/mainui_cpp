@@ -58,6 +58,20 @@ public:
 	bool MoveView( int delta );
 	bool MoveCursor( int delta );
 	int GetCurrentIndex() { return iCurItem; }
+	// for lists that change under the user: move selection/scroll without auto-scrolling
+	int GetTopItem() const { return iTopItem; }
+	void SetTopItem( int top )
+	{
+		int maxTop = m_pModel ? m_pModel->GetRows() - iNumRows : 0;
+		iTopItem = top > maxTop ? maxTop : top;
+		if( iTopItem < 0 ) iTopItem = 0;
+	}
+	void SetCurrentIndexNoScroll( int idx )
+	{
+		int rows = m_pModel ? m_pModel->GetRows() : 0;
+		iCurItem = idx >= rows ? rows - 1 : idx;
+		if( iCurItem < 0 ) iCurItem = 0;
+	}
 	void SetCurrentIndex( int idx );
 	int GetSortingColumn( void ) { return m_iSortingColumn; }
 	bool IsAscend( void ) { return m_bAscend; }
@@ -134,7 +148,7 @@ public:
 	CColor iBackgroundColor;
 	CColor iHeaderColor;
 
-private:
+protected:
 	float Step( void );
 
 	void DrawLine(Point p, const char **psz, size_t size, uint textColor, bool forceCol, uint fillColor = 0);

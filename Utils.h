@@ -59,12 +59,16 @@ void UI_ConnectionWarning_f( void );
 void UI_ShowMessageBox( const char *text );
 void UI_UpdateDialog( int preferStore );
 void UI_ConnectionProgress_Disconnect( void );
+void UI_ConnectionProgress_Frame( void ); // every frame from UI_UpdateMenu
 void UI_ConnectionProgress_Download( const char *pszFileName, const char *pszServerName, int iCurrent, int iTotal, const char *comment );
 void UI_ConnectionProgress_DownloadEnd( void );
 void UI_ConnectionProgress_Precache( void );
 void UI_ConnectionProgress_Connect( const char *server );
 void UI_ConnectionProgress_ChangeLevel( void );
 void UI_ConnectionProgress_ParseServerInfo( const char *server );
+void UI_ConnectionProgress_MenuConnect( const char *server ); // started from a menu: NULL = local server
+bool UI_ConnectionProgress_Error( const char *text );        // shown in the loading dialog's error layout
+void UI_LoadDeferredData( void );
 
 // defined as exported to keep compatibility with old interface
 extern "C" EXPORT void AddTouchButtonToList( const char *name, const char *texture, const char *command, unsigned char *color, int flags );

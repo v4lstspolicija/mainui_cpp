@@ -69,7 +69,11 @@ void CMenuBaseWindow::Hide()
 	}
 
 	m_pStack->Remove( this );
-	EnableTransition( ANIM_CLOSING );
+	// the closing animation plays over the window below; the last in-game window (team menu) has
+	// none, the animation never ended and the window stayed open unseen, keeping the keys
+	if( m_pStack->Current( ))
+		EnableTransition( ANIM_CLOSING );
+	else DisableTransition();
 }
 
 bool CMenuBaseWindow::IsVisible() const

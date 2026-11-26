@@ -70,6 +70,7 @@ void CClientJoinGame::_Init()
 	vipbutton = AddButton( '3', L( "Cstrike_VIP_Team" ),
 	                       Point( 100, 280 ), MakeCb( "jointeam 3" ) );
 
+	m_iEnterKey = '5';
 	btn = AddButton( '5', L( "Cstrike_Team_AutoAssign" ),
 	                 Point( 100, 380 ), MakeCb( "jointeam 5" ) );
 
@@ -79,12 +80,12 @@ void CClientJoinGame::_Init()
 	cancel = AddButton( '0', L( "Cstrike_Cancel" ),
 	                    Point( 100, 530 ), CEventCallback( VoidCb( &CMenuBaseWindow::Hide ) ) );
 
-	scroll.SetRect( 400, 180, 400, 200 );
+	scroll.SetRect( 400, 180, 400, 290 ); // map texts are up to ~20 lines: most fit, longer ones scroll
 	scroll.bDrawStroke = true;
 	scroll.colorStroke = uiInputTextColor;
 	scroll.iStrokeWidth = 1;
 
-	text.SetRect( 0, 0, 0, 0 );
+	text.SetRect( 6, 4, 0, 0 );
 	text.SetBackground( 0U );
 	text.SetInactive( true );
 	text.SetCharSize( QM_SMALLERFONT );

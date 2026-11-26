@@ -45,6 +45,9 @@ public:
 	// returns a position where actual items holder is located
 	virtual Point GetPositionOffset() const;
 	virtual bool IsWindow() { return false; }
+	// item-holder callbacks (VoidCb etc.) of items inside this holder run on its parent
+	// instead: set by tab pages, whose buttons call methods of the dialog that owns them
+	virtual bool ForwardsEvents() { return false; }
 
 	void CursorMoved( void );
 	void SetCursor( int newCursor, bool notify = true );

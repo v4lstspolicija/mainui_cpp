@@ -57,14 +57,25 @@ CEventCallback::CEventCallback( VoidIHCallback cb ) :
 	u.voidItemsHolderCb = cb;
 }
 
+// the items holder whose method an item-holder callback calls: the item's parent,
+// or the dialog above it when the parent is a tab page
+static CMenuItemsHolder *CallbackHolder( CMenuBaseItem *pSelf )
+{
+	CMenuItemsHolder *h = pSelf ? pSelf->Parent() : NULL;
+	while( h && h->ForwardsEvents() && h->Parent())
+		h = h->Parent();
+	return h;
+}
+
 void CEventCallback::operator()(CMenuBaseItem *pSelf)
 {
+	CMenuItemsHolder *h;
 	switch( type )
 	{
 	case CB_OLD_EXTRA: u.cb( pSelf, pExtra ); break;
 	case CB_OLD_VOID:  u.voidCb(); break;
-	case CB_IH_EXTRA:  (pSelf->Parent()->*u.itemsHolderCb)( pExtra ); break;
-	case CB_IH_VOID:   (pSelf->Parent()->*u.voidItemsHolderCb)(); break;
+	case CB_IH_EXTRA:  if(( h = CallbackHolder( pSelf ))) (h->*u.itemsHolderCb)( pExtra ); break;
+	case CB_IH_VOID:   if(( h = CallbackHolder( pSelf ))) (h->*u.voidItemsHolderCb)(); break;
 	}
 }
 

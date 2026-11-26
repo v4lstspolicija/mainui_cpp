@@ -174,7 +174,8 @@ bool CMenuTable::MouseMove( int x, int y )
 		}
 	}
 
-	iTopItem = bound( 0, iTopItem, m_pModel->GetRows() - iNumRows );
+	// list shorter than the view must not get a negative top item
+	iTopItem = bound( 0, iTopItem, Q_max( 0, m_pModel->GetRows() - iNumRows ));
 
 	return true;
 }
@@ -250,6 +251,11 @@ bool CMenuTable::KeyUp( int key )
 	const char *sound = 0;
 	int i;
 	bool noscroll = false;
+
+	// the wheel's "release": nothing to do. It went on below and scrolled back to the picked row
+	// (row 0 when none): every wheel / trackpad scroll was undone at once, in every list
+	if( key == K_MWHEELUP || key == K_MWHEELDOWN )
+		return true;
 
 	iScrollBarSliding = false;
 
@@ -615,7 +621,8 @@ void CMenuTable::Draw()
 
 	// HACKHACK: normalize iTopItem
 	// remove when there will be per-pixel scrolling
-	iTopItem = bound( 0, iTopItem, m_pModel->GetRows() - 1 );
+	// empty list must not get a negative top item, scrollbar would jump
+	iTopItem = bound( 0, iTopItem, Q_max( 0, m_pModel->GetRows() - 1 ));
 
 	if( UI_CursorInRect( boxPos, boxSize ) )
 	{

@@ -70,17 +70,22 @@ public:
 
 	bool KeyUp( int key ) override;
 	bool KeyDown( int key ) override;
+	bool MouseMove( int x, int y ) override;
+	void Char( int key ) override;
 	void VidInit() override;
 	void Draw() override;
+	static float Zoom();
 	CEventCallback keys[256];
 
 protected:
 	CMenuAction *buttons[256];
 	CMenuBaseItem *keyButtons[256];
+	int m_iEnterKey = 0; // Enter presses this number key's button (team / class menus: auto)
 	int m_iNumBtns;
 
 private:
 	Size roundCornerSize;
 	int iTitleHeight;
 	int iGap;
+	int m_iLayoutSerial = -1; // laid out for this move / zoom of the in-game menus
 };

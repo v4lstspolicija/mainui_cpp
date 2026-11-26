@@ -30,6 +30,15 @@ Foundation, Inc., 59 Temple Place - Suite 330, Boston, MA  02111-1307, USA.
 #include "gameinfo.h"
 #include "AnimatedBanner.h"
 #include "MovieBanner.h"
+#include "FontRenderer.h"
+
+void UI_SteamOptions_Menu( void );
+void UI_SteamCreateServer_Menu( void );
+void UI_SteamPlayerList_Menu( void );
+void UI_SteamQuit_Show( const char *message );
+void UI_SteamDisconnect_Show( void ( *onYes )( void ));
+class CMenuMain;
+static CMenuMain *s_pMainMenu;
 
 #define ART_MINIMIZE_N	"gfx/shell/min_n"
 #define ART_MINIMIZE_F	"gfx/shell/min_f"
@@ -46,6 +55,7 @@ public:
 	bool KeyDown( int key ) override;
 
 	void QuitDialogCb();
+	void DisconnectCb();
 
 private:
 	void _Init() override;
@@ -54,7 +64,6 @@ private:
 
 	void VidInit(bool connected);
 
-	void DisconnectCb();
 	void DisconnectDialogCb();
 	void HazardCourseDialogCb();
 	void HazardCourseCb();
@@ -75,6 +84,18 @@ private:
 	CMenuPicButton	previews;
 	CMenuPicButton	quit;
 
+	// Steam CS 1.6 game menu (cstrike/resource/GameMenu.res + TrackerScheme.res)
+	CMenuAction	stResume;
+	CMenuAction	stDisconnect;
+	CMenuAction	stPlayerList;
+	CMenuAction	stNewGame;
+	CMenuAction	stFindServers;
+	CMenuAction	stOptions;
+	CMenuAction	stQuit;
+	CMenuBitmap	stLogo;
+	HFont		stFont = 0;
+	void SteamStyle( CMenuAction &item, const char *label );
+
 	// buttons on top right. Maybe should be drawn if fullscreen == 1?
 	CMenuBitmap	minimizeBtn;
 	CMenuBitmap	quitButton;
@@ -86,15 +107,24 @@ private:
 	bool bCustomGame;
 };
 
+void CMenuMain::SteamStyle( CMenuAction &item, const char *label )
+{
+	item.szName = label;
+	item.szStatusText = NULL;
+	item.iFlags = QMF_DROPSHADOW;
+	item.eFocusAnimation = QM_HIGHLIGHTIFFOCUS;
+	item.colorBase = PackRGBA( 238, 174, 0, 255 );	// InGameDesktop MenuColor
+	item.colorFocus = PackRGBA( 255, 186, 0, 255 );	// InGameDesktop ArmedMenuColor
+	item.eTextAlignment = QM_LEFT;
+	item.m_bLimitBySize = false;
+}
+
 void CMenuMain::QuitDialogCb()
 {
 	if( CL_IsActive() && EngFuncs::GetCvarFloat( "host_serverstate" ) && EngFuncs::GetCvarFloat( "maxplayers" ) == 1.0f )
-		dialog.SetMessage( L( "StringsList_235" ) );
+		UI_SteamQuit_Show( L( "GameUI_QuitConfirmationText" ));
 	else
-		dialog.SetMessage( L( "GameUI_QuitConfirmationText" ) );
-
-	dialog.onPositive.SetCommand( false, "quit \"menu dialog\"\n" );
-	dialog.Show();
+		UI_SteamQuit_Show( L( "GameUI_QuitConfirmationText" ));
 }
 
 void CMenuMain::DisconnectCb()
@@ -108,9 +138,7 @@ void CMenuMain::DisconnectCb()
 
 void CMenuMain::DisconnectDialogCb()
 {
-	dialog.onPositive = VoidCb( &CMenuMain::DisconnectCb );
-	dialog.SetMessage( L( "Really disconnect?" ) );
-	dialog.Show();
+	DisconnectCb(); // Steam GameUI disconnects right away
 }
 
 void CMenuMain::HazardCourseDialogCb()
@@ -167,6 +195,9 @@ void CMenuMain::HazardCourseCb()
 
 void CMenuMain::_Init( void )
 {
+	// strings must be loaded before L() when the menu opens from the command line
+	UI_LoadDeferredData();
+
 	if( gMenu.m_gameinfo.trainmap[0] && stricmp( gMenu.m_gameinfo.trainmap, gMenu.m_gameinfo.startmap ) != 0 )
 		bTrainMap = true;
 	else bTrainMap = false;
@@ -275,6 +306,29 @@ void CMenuMain::_Init( void )
 		newGame.SetGrayed( true );
 	}
 
+	// no engine version text in the corner, like Steam
+	EngFuncs::CvarSetValue( "scr_drawversion", 0.0f );
+
+	SteamStyle( stResume, L( "GameUI_GameMenu_ResumeGame" ));
+	stResume.onReleased = UI_CloseMenu;
+	SteamStyle( stDisconnect, L( "GameUI_GameMenu_Disconnect" ));
+	stDisconnect.onReleased = VoidCb( &CMenuMain::DisconnectDialogCb );
+	SteamStyle( stPlayerList, L( "GameUI_GameMenu_PlayerList" ));
+	stPlayerList.onReleased = UI_SteamPlayerList_Menu;
+	SteamStyle( stNewGame, L( "GameUI_GameMenu_NewGame" ));
+	stNewGame.onReleased = UI_SteamCreateServer_Menu;
+	s_pMainMenu = this;
+	SteamStyle( stFindServers, L( "GameUI_GameMenu_FindServers" ));
+	stFindServers.onReleased = UI_InternetGames_Menu;
+	SteamStyle( stOptions, L( "GameUI_GameMenu_Options" ));
+	stOptions.onReleased = UI_SteamOptions_Menu;
+	SteamStyle( stQuit, L( "GameUI_GameMenu_Quit" ));
+	stQuit.onReleased = VoidCb( &CMenuMain::QuitDialogCb );
+
+	stLogo.SetPicture( "resource/game_menu.tga" );
+	stLogo.SetRenderMode( QM_DRAWTRANS );
+	stLogo.iFlags = QMF_INACTIVE;
+
 	if( FBitSet( gMenu.m_gameinfo.flags, GFL_ANIMATED_TITLE ))
 	{
 		if( !uiStatic.lowmemory && animatedBanner.TryLoad())
@@ -288,26 +342,15 @@ void CMenuMain::_Init( void )
 	dialog.Link( this );
 
 	AddItem( banner );
-	AddItem( console );
-	AddItem( disconnect );
-	AddItem( resumeGame );
-	AddItem( newGame );
-
-	if ( bTrainMap )
-		AddItem( hazardCourse );
-
-	AddItem( configuration );
-	AddItem( saveRestore );
-	AddItem( multiPlayer );
-
-	if ( bCustomGame )
-		AddItem( customGame );
-
-	AddItem( readme );
-	AddItem( previews );
-	AddItem( quit );
-	AddItem( minimizeBtn );
-	AddItem( quitButton );
+	// Steam GameUI has no Console entry (use ~)
+	AddItem( stResume );
+	AddItem( stDisconnect );
+	AddItem( stPlayerList );
+	AddItem( stNewGame );
+	AddItem( stFindServers );
+	AddItem( stOptions );
+	AddItem( stQuit );
+	AddItem( stLogo );
 }
 
 /*
@@ -378,6 +421,39 @@ void CMenuMain::VidInit( bool connected )
 
 	console.SetCoord( hoffset, yoffset );
 	yoffset -= ygap;
+
+	// Steam layout, in 1024x768 menu space measured from the Windows build:
+	// text left edge x=85, 51px per row, Quit at the bottom, logo under it
+	// (font size is in screen pixels, so it is scaled here)
+	stFont = CFontBuilder( "Trebuchet MS Bold", 24 * uiStatic.scaleY, 1000 ).Create();
+	CMenuAction *items[] = { &stResume, &stDisconnect, &stPlayerList, &stNewGame, &stFindServers, &stOptions, &stQuit };
+	for( CMenuAction *it : items )
+	{
+		it->font = stFont;
+		it->charSize = 28;
+	}
+
+	const int sx = 85, row = 51;
+	int sy = 672;
+	stQuit.SetRect( sx, sy, 400, 34 ); sy -= row;
+	stOptions.SetRect( sx, sy, 400, 34 ); sy -= row;
+	stFindServers.SetRect( sx, sy, 400, 34 ); sy -= row;
+	stNewGame.SetRect( sx, sy, 400, 34 ); sy -= row;
+
+	bool stSingle = gpGlobals->maxClients < 2;
+	sy -= row; // blank row (GameMenu.res item "8")
+	if( connected && !stSingle )
+	{
+		stPlayerList.SetRect( sx, sy, 400, 34 ); sy -= row;
+		stDisconnect.SetRect( sx, sy, 400, 34 ); sy -= row;
+	}
+	stResume.SetRect( sx, sy, 400, 34 );
+
+	stResume.SetVisibility( connected );
+	stDisconnect.SetVisibility( connected && !stSingle );
+	stPlayerList.SetVisibility( connected && !stSingle );
+
+	stLogo.SetRect( sx - 3, 730, 207, 32 );
 
 	// now figure out what's visible
 	resumeGame.SetVisibility( connected );

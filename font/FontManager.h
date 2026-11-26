@@ -83,6 +83,7 @@ private:
 	{
 		int length;
 		unsigned char *data;
+		bool system; // read from the Mac's own fonts folder: free(), not COM_FreeFile
 	};
 	CUtlHashMap<CUtlString, font_file> m_FontFiles;
 

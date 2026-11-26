@@ -638,23 +638,21 @@ static bool UI_UpdateWindowInsets( void )
 
 /*
 =================
-UI_UpdateMenu
+UI_LoadDeferredData
+
+can't do this in Init, since these are dependent on cvar values
+set from user configs. Also called when a dialog is opened by a
+command (+menu_xxx) before the first menu frame.
 =================
 */
-void UI_UpdateMenu( float flTime )
+void UI_LoadDeferredData( void )
 {
-	if( !uiStatic.initialized )
-		return;
-
-	if( UI_UpdateWindowInsets() )
-		UI_VidInit();
-
 	static bool loadStuff = true;
 
-	// can't do this in Init, since these are dependent on cvar values
-	// set from user configs
 	if( loadStuff )
 	{
+		loadStuff = false;
+
 		// load background bitmaps
 		CMenuBackgroundBitmap::LoadBackground( );
 
@@ -663,8 +661,37 @@ void UI_UpdateMenu( float flTime )
 
 		// load scr
 		UI_LoadScriptConfig();
+	}
+}
 
-		loadStuff = false;
+/*
+=================
+UI_UpdateMenu
+=================
+*/
+void UI_HistoryFrame( void ); // ServerBrowser.cpp: joins into the History tab
+void UI_UpdateMenu( float flTime )
+{
+	if( !uiStatic.initialized )
+		return;
+	UI_HistoryFrame();
+	void UI_ContentLockFrame( void ); UI_ContentLockFrame(); // SteamOptions.cpp
+
+	if( UI_UpdateWindowInsets() )
+		UI_VidInit();
+
+	UI_LoadDeferredData();
+
+	// tell the engine whether a team / buy / MOTD window is open: with none and no menu, keys
+	// still going to the menu are stuck there and go back to the game
+	{
+		static int last = -1;
+		int open = uiStatic.client.IsActive() ? 1 : 0;
+		if( open != last )
+		{
+			last = open;
+			EngFuncs::CvarSetValue( "ui_client_open", open );
+		}
 	}
 
 	UI_DrawFinalCredits ();
@@ -685,6 +712,8 @@ void UI_UpdateMenu( float flTime )
 	// let's use engine credits "feature" for drawing client windows
 	if( uiStatic.client.IsActive( ))
 		uiStatic.client.Update();
+
+	UI_ConnectionProgress_Frame();
 
 	if( !uiStatic.menu.IsActive( ))
 		return;
@@ -1187,9 +1216,15 @@ void UI_Init( void )
 {
 	// register our cvars and commands
 	ui_showmodels = EngFuncs::CvarRegister( "ui_showmodels", "0", FCVAR_ARCHIVE );
-	ui_showclassmodels = EngFuncs::CvarRegister( "ui_showclassmodels", "1", FCVAR_ARCHIVE );
+	ui_showclassmodels = EngFuncs::CvarRegister( "ui_class_model", "1", FCVAR_ARCHIVE ); // team select: 3D model (0 = the Windows picture)
 	ui_show_window_stack = EngFuncs::CvarRegister( "ui_show_window_stack", "0", FCVAR_ARCHIVE );
 	ui_borderclip = EngFuncs::CvarRegister( "ui_borderclip", "0", FCVAR_ARCHIVE );
+	// Mac build: the launcher passes -console unless this is 0 (Options > Advanced)
+	EngFuncs::CvarRegister( "ui_mac_console", "1", FCVAR_ARCHIVE );
+	EngFuncs::CvarRegister( "ui_steam_login", "0", 0 );
+	// where the Internet tab's list comes from (read by the launcher): 0 auto, 1 website, 2 own key
+	EngFuncs::CvarRegister( "ui_serverlist_src", "0", FCVAR_ARCHIVE );
+	EngFuncs::CvarRegister( "ui_client_open", "0", 0 ); // Options checkbox for cl_ticket_generator "steam"
 	ui_prefer_won_background = EngFuncs::CvarRegister( "ui_prefer_won_background", "0", FCVAR_ARCHIVE );
 	ui_background_stretch = EngFuncs::CvarRegister( "ui_background_stretch", "0", FCVAR_ARCHIVE );
 	ui_logohorizontal = EngFuncs::CvarRegister( "ui_logohorizontal", "0", FCVAR_ARCHIVE );
@@ -1200,13 +1235,63 @@ void UI_Init( void )
 	// autofill ammo after bought weapon
 	EngFuncs::CvarRegister( "ui_cs_autofill", "0", FCVAR_ARCHIVE );
 
+	// the old Xash menu screens are still in the code, but only the Steam-style ones are shown:
+	// their commands (console, scripts, mods) open the new window instead, or nothing for the
+	// ones with no meaning here (touch screens, gamepad, single-player saves, the test page)
+	static const struct { const char *cmd, *to; } redirect[] = {
+		{ "menu_options", "menu_steamoptions" }, { "menu_controls", "menu_steamoptions" },
+		{ "menu_advcontrols", "menu_steamoptions" }, { "menu_audio", "menu_steamoptions" },
+		{ "menu_video", "menu_steamoptions" }, { "menu_vidoptions", "menu_steamoptions" },
+		{ "menu_vidmodes", "menu_steamoptions" }, { "menu_gameoptions", "menu_steamoptions" },
+		{ "menu_playersetup", "menu_steamoptions" }, { "menu_crosshair", "menu_steamoptions" },
+		{ "menu_inputdevices", "menu_steamoptions" },
+		{ "menu_multiplayer", "menu_internetgames" }, { "menu_newgame", "menu_steamcreateserver" },
+		{ "menu_customgame", "menu_main" }, { "menu_loadgame", "menu_main" }, { "menu_savegame", "menu_main" },
+		{ "menu_saveload", "menu_main" }, { "menu_zoo", "" }, { "menu_touch", "" }, { "menu_touchbuttons", "" },
+		{ "menu_touchedit", "" }, { "menu_touchoptions", "" }, { "menu_gamepad", "" }, { "menu_gyro", "" },
+		{ "menu_connectionwarning", "" },
+	};
 	for( CMenuEntry *entry = s_pEntries; entry; entry = entry->m_pNext )
 	{
 		if( entry->m_szCommand && entry->m_pfnShow )
 		{
+			bool old = false;
+			for( size_t i = 0; i < sizeof( redirect ) / sizeof( redirect[0] ); i++ )
+				if( !strcmp( entry->m_szCommand, redirect[i].cmd )) old = true;
+			if( old )
+			{
+				EngFuncs::Cmd_AddCommand( entry->m_szCommand, []()
+				{
+					const char *cmd = EngFuncs::CmdArgv( 0 );
+					for( size_t i = 0; i < sizeof( redirect ) / sizeof( redirect[0] ); i++ )
+						if( !stricmp( cmd, redirect[i].cmd ) && redirect[i].to[0] )
+							for( CMenuEntry *e = s_pEntries; e; e = e->m_pNext )
+								if( e->m_szCommand && e->m_pfnShow && !strcmp( e->m_szCommand, redirect[i].to ))
+								{
+									if( !UI_IsVisible( )) UI_Main_Menu( );
+									e->m_pfnShow( );
+									return;
+								}
+				});
+				continue;
+			}
 			EngFuncs::Cmd_AddCommand( entry->m_szCommand, entry->m_pfnShow );
 		}
 	}
+
+	// closes the top in-game window (MOTD, team select...) like its Close / OK: for scripted
+	// checks of every screen without pressing keys
+	EngFuncs::Cmd_AddCommand( "ui_windows", []()
+	{
+		uiStatic.menu.Print( "menu" );
+		uiStatic.client.Print( "in-game windows" );
+	});
+	EngFuncs::Cmd_AddCommand( "ui_close_window", []()
+	{
+		CMenuBaseWindow *w = uiStatic.client.Current();
+		if( !w ) w = uiStatic.menu.Current();
+		if( w ) w->Hide();
+	});
 
 	g_FontMgr = new CFontManager();
 

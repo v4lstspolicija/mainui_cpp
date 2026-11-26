@@ -149,11 +149,6 @@ void CMenuScrollView::Draw()
 		m_HoldingPoint = Point( uiStatic.cursorX, uiStatic.cursorY );
 	}
 
-	if( bDrawStroke )
-	{
-		UI_DrawRectangleExt( m_scPos, m_scSize, colorStroke, iStrokeWidth );
-	}
-
 	int drawn = 0, skipped = 0;
 	FOR_EACH_VEC( m_pItems, i )
 	{
@@ -173,4 +168,18 @@ void CMenuScrollView::Draw()
 	UI::Scissor::PushScissor( m_scPos, m_scSize );
 		CMenuItemsHolder::Draw();
 	UI::Scissor::PopScissor();
+
+	// the border last: drawn first, the content covered its bottom line (the MOTD box had none)
+	if( bDrawStroke )
+		UI_DrawRectangleExt( m_scPos, m_scSize, colorStroke, iStrokeWidth );
+
+	// more text below or above: a scrollbar shows it (the team menu's map text looked cut off)
+	if( !m_bDisableScrollingY && m_iMaxY > 0 )
+	{
+		int bw = Q_max( 3, (int)( 4 * uiStatic.scaleX ));
+		int th = Q_max( bw * 3, m_scSize.h * m_scSize.h / m_iMaxY );
+		int range = Q_max( 1, m_iMaxY - m_scSize.h );
+		int ty = m_scPos.y + ( m_scSize.h - th ) * bound( 0, m_iPosY, range ) / range;
+		UI_FillRect( m_scPos.x + m_scSize.w - bw - 2, ty, bw, th, PackAlpha( colorStroke, 200 ));
+	}
 }

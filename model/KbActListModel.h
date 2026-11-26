@@ -44,6 +44,7 @@ public:
 		char bind[64];     // empty when entry is a separator
 		char first[20];    // formatted first bound key  (VIEW_BINDINGS only)
 		char second[20];   // formatted second bound key (VIEW_BINDINGS only)
+		int pad[2];        // the key numbers shown (the Steam-style Options page)
 	};
 
 	void Update() override

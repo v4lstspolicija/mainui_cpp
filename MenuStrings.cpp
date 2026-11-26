@@ -465,6 +465,9 @@ static void Localize_InitLanguage( const char *language )
 	if( strcmp( gamedir, "valve" ))
 		Localize_AddToDictionary( "valve",  language );
 
+	// Steam server browser strings (resource/serverbrowser_<language>.txt), if present
+	Localize_AddToDictionary( "serverbrowser", language );
+
 	// if gamedir isn't mainui, then load standard mainui strings
 	if( strcmp( gamedir, "mainui" ))
 		Localize_AddToDictionary( "mainui", language );

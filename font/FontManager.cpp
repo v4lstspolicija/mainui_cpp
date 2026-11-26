@@ -1,3 +1,5 @@
+#include <stdio.h>
+#include <stdlib.h>
 /*
 FontManager.cpp - font manager
 Copyright (C) 2017 a1batross
@@ -56,7 +58,8 @@ CFontManager::~CFontManager()
 	FOR_EACH_HASHMAP( m_FontFiles, i )
 	{
 		byte *p = m_FontFiles.Element( i ).data;
-		EngFuncs::COM_FreeFile( p );
+		if( m_FontFiles.Element( i ).system ) free( p );
+		else EngFuncs::COM_FreeFile( p );
 	}
 
 	m_FontFiles.Purge();
@@ -540,7 +543,13 @@ HFont CFontBuilder::Create()
 
 bool CFontManager::FindFontDataFile( const char *name, int tall, int weight, int flags, char *dataFile, size_t dataFileChars )
 {
-	if( !strcmp( name, "Trebuchet MS" ))
+	if( !strcmp( name, "Trebuchet MS Bold" ))
+	{
+		// real Trebuchet MS Bold, as used by the Steam CS 1.6 game menu
+		Q_strncpy( dataFile, "gfx/fonts/trebucbd.ttf", dataFileChars );
+		return true;
+	}
+	else if( !strcmp( name, "Trebuchet MS" ))
 	{
 		Q_strncpy( dataFile, "gfx/fonts/FiraSans-Regular.ttf", dataFileChars );
 		return true;
@@ -565,13 +574,37 @@ byte *CFontManager::LoadFontDataFile( const char *vfspath, int *plen )
 		return m_FontFiles[i].data;
 	}
 	int len = 0;
+	bool system = false;
 	byte *p = EngFuncs::COM_LoadFile( vfspath, &len );
+#ifdef __APPLE__
+	// Tahoma and Trebuchet MS are Microsoft's: not shipped with the game, but every Mac has them
+	// (macOS 10.15+: Supplemental; 10.13 / 10.14: /Library/Fonts)
+	static const struct { const char *vfs, *mac[2]; } macFonts[] = {
+		{ "gfx/fonts/tahoma.ttf", { "/System/Library/Fonts/Supplemental/Tahoma.ttf", "/Library/Fonts/Tahoma.ttf" } },
+		{ "gfx/fonts/trebucbd.ttf", { "/System/Library/Fonts/Supplemental/Trebuchet MS Bold.ttf", "/Library/Fonts/Trebuchet MS Bold.ttf" } },
+	};
+	for( size_t f = 0; !p && f < sizeof( macFonts ) / sizeof( macFonts[0] ); f++ )
+	{
+		if( strcmp( vfspath, macFonts[f].vfs )) continue;
+		for( int k = 0; !p && k < 2; k++ )
+		{
+			FILE *fp = fopen( macFonts[f].mac[k], "rb" );
+			if( !fp ) continue;
+			fseek( fp, 0, SEEK_END );
+			long n = ftell( fp );
+			fseek( fp, 0, SEEK_SET );
+			if( n > 0 && ( p = (byte *)malloc( n )) && fread( p, 1, n, fp ) != (size_t)n ) { free( p ); p = nullptr; }
+			fclose( fp );
+			if( p ) { len = (int)n; system = true; }
+		}
+	}
+#endif
 	if( p != nullptr )
 	{
 		if( plen )
 			*plen = len;
 
-		font_file file = { len, p };
+		font_file file = { len, p, system };
 		m_FontFiles.Insert( vfspath, file );
 	}
 

@@ -114,6 +114,31 @@ extern "C" EXPORT int GetExtAPI( int version, UI_EXTENDED_FUNCTIONS *pFunctionTa
 	return true;
 }
 
+void UI_MOTD_Show( const char *title, const char *text );
+bool UI_MOTD_IsVisible( void );
+void UI_QueueVGUIMenu( int menuType, int param1, int param2 );
+
+void UI_ShowVGUIMenuNow( int menuType, int param1, int param2 )
+{
+	// Clear button states to prevent stuck input
+	// when opening the menu while a key is held down
+	EngFuncs::KEY_ClearStates();
+
+	switch( menuType )
+	{
+	case MENU_TEAM: UI_JoinGame_Show( param1, param2 ); break;
+	case MENU_CLASS_T: UI_JoinClassT_Show( param1, param2 ); break;
+	case MENU_CLASS_CT: UI_JoinClassCT_Show( param1, param2 ); break;
+	case MENU_BUY: UI_BuyMenu_Show( param1, param2 ); break;
+	case MENU_BUY_PISTOL: UI_BuyMenu_Pistol_Show( param1, param2 ); break;
+	case MENU_BUY_SHOTGUN: UI_BuyMenu_Shotgun_Show( param1, param2 ); break;
+	case MENU_BUY_SUBMACHINEGUN: UI_BuyMenu_Submachine_Show( param1, param2 ); break;
+	case MENU_BUY_RIFLE: UI_BuyMenu_Rifle_Show( param1, param2 ); break;
+	case MENU_BUY_MACHINEGUN: UI_BuyMenu_Machinegun_Show( param1, param2 ); break;
+	case MENU_BUY_ITEM: UI_BuyMenu_Item_Show( param1, param2 ); break;
+	}
+}
+
 static class CGameMenuExports : public IGameMenuExports
 {
 public:
@@ -159,23 +184,19 @@ public:
 
 	void ShowVGUIMenu( int menuType, int param1, int param2 ) override
 	{
-		// Clear button states to prevent stuck input
-		// when opening the menu while a key is held down
-		EngFuncs::KEY_ClearStates();
-
-		switch( menuType )
+		// Steam shows the team menu only after the MOTD is closed
+		if( UI_MOTD_IsVisible())
 		{
-		case MENU_TEAM: UI_JoinGame_Show( param1, param2 ); break;
-		case MENU_CLASS_T: UI_JoinClassT_Show( param1, param2 ); break;
-		case MENU_CLASS_CT: UI_JoinClassCT_Show( param1, param2 ); break;
-		case MENU_BUY: UI_BuyMenu_Show( param1, param2 ); break;
-		case MENU_BUY_PISTOL: UI_BuyMenu_Pistol_Show( param1, param2 ); break;
-		case MENU_BUY_SHOTGUN: UI_BuyMenu_Shotgun_Show( param1, param2 ); break;
-		case MENU_BUY_SUBMACHINEGUN: UI_BuyMenu_Submachine_Show( param1, param2 ); break;
-		case MENU_BUY_RIFLE: UI_BuyMenu_Rifle_Show( param1, param2 ); break;
-		case MENU_BUY_MACHINEGUN: UI_BuyMenu_Machinegun_Show( param1, param2 ); break;
-		case MENU_BUY_ITEM: UI_BuyMenu_Item_Show( param1, param2 ); break;
+			UI_QueueVGUIMenu( menuType, param1, param2 );
+			return;
 		}
+		UI_ShowVGUIMenuNow( menuType, param1, param2 );
+	}
+
+	void ShowMOTD( const char *title, const char *text ) override
+	{
+		EngFuncs::KEY_ClearStates();
+		UI_MOTD_Show( title, text );
 	}
 
 	void HideVGUIMenu( void ) override

@@ -58,6 +58,17 @@ void CWindowStack::VidInit( bool calledOnce )
 	}
 }
 
+void CWindowStack::Print( const char *tag )
+{
+	Con_Printf( "%s: %d window(s)\n", tag, stack.Count() );
+	FOR_EACH_LL( stack, i )
+	{
+		CMenuBaseWindow *w = stack[i];
+		Con_Printf( "  %s%s flags 0x%x%s\n", w->szName ? w->szName : "(no name)", i == active ? " (current)" : "",
+			w->iFlags, FBitSet( w->iFlags, QMF_HIDDEN ) ? " hidden" : "" );
+	}
+}
+
 bool CWindowStack::IsVisible( const CMenuBaseWindow *menu ) const
 {
 	if( menu == Current() )
@@ -81,10 +92,12 @@ void CWindowStack::Update( )
 	CUtlVector<CMenuBaseWindow *> drawList( 16 );
 	CUtlVector<int> removeList( 16 );
 
-	bool stop = Current()->IsRoot();
+	// no current window: the last one is closing (only its animation is left to draw)
+	bool stop = Current() ? Current()->IsRoot() : false;
 
 	// always add current window
-	drawList.AddToTail( Current() );
+	if( Current() )
+		drawList.AddToTail( Current() );
 
 	FOR_EACH_LL_BACK( stack, i )
 	{
@@ -278,10 +291,12 @@ void CWindowStack::Remove( CMenuBaseWindow *menu )
 	if( stack.Count() > min )
 	{
 		SetBits( menu->iFlags, QMF_CLOSING );
+		bool found = false;
 		FOR_EACH_LL_BACK( stack, i )
 		{
 			if( !FBitSet( stack[i]->iFlags, QMF_CLOSING ))
 			{
+				found = true;
 				active = i; // maybe isn't best solution
 
 				if( stack[active]->IsRoot() && menu->IsRoot() )
@@ -292,6 +307,16 @@ void CWindowStack::Remove( CMenuBaseWindow *menu )
 
 				break;
 			}
+		}
+		// the last window closed (the team menu after picking a team): nothing is active now. It stayed
+		// "active" while closing, Update never removes the active window, so it stayed in the list for
+		// good: closing the Esc menu later kept the keys on this invisible window (stuck in game)
+		if( !found )
+		{
+			active = stack.InvalidIndex();
+			// and its closing animation is only played over a window below it: with none it never
+			// ended and the window was never removed. Removed on the next update.
+			menu->DisableTransition();
 		}
 	}
 	else
@@ -323,13 +348,75 @@ void CWindowStack::InputMethodResized( void )
 	}
 }
 
+// Like the Windows game's GameUI: with a dialog in front you can still click the main menu
+// and the other open dialogs. Message boxes keep the input to themselves.
+CMenuBaseWindow *CWindowStack::WindowAt( int x, int y, bool *isRoot )
+{
+	*isRoot = false;
+	CMenuBaseWindow *cur = Current();
+	if( !cur || cur->IsRoot() || !cur->AllowsClickThrough())
+		return NULL;
+	if( UI_CursorInRect( cur->GetRenderPosition(), cur->GetRenderSize()))
+		return NULL; // inside the front window: the normal way
+	// the other dialogs, front to back (the stack tail is the most recent)
+	FOR_EACH_LL_BACK( stack, i )
+	{
+		CMenuBaseWindow *w = stack[i];
+		if( w == cur || FBitSet( w->iFlags, QMF_HIDDEN|QMF_CLOSING ))
+			continue;
+		if( w->IsRoot())
+		{
+			*isRoot = true; // the main menu behind everything
+			return w;
+		}
+		if( w->AllowsClickThrough() && UI_CursorInRect( w->GetRenderPosition(), w->GetRenderSize()))
+			return w;
+	}
+	return NULL;
+}
+
 void CWindowStack::KeyUpEvent( int key )
 {
+	if( mouseTarget && UI::Key::IsMouse( key ))
+	{
+		CMenuBaseWindow *t = mouseTarget;
+		mouseTarget = NULL;
+		if( stack.Find( t ) != stack.InvalidIndex())
+		{
+			t->KeyUp( key );
+			return;
+		}
+	}
 	if( Current() ) Current()->KeyUp( key );
 }
 
 void CWindowStack::KeyDownEvent( int key )
 {
+	if( UI::Key::IsMouse( key ))
+	{
+		bool isRoot;
+		CMenuBaseWindow *w = WindowAt( uiStatic.cursorX, uiStatic.cursorY, &isRoot );
+		if( w )
+		{
+			if( UI::Key::IsMouseWheel( key ))
+			{
+				w->KeyDown( key ); // scroll what's under the pointer
+				return;
+			}
+			if( !isRoot )
+			{
+				// bring that dialog to the front
+				int i = stack.Find( w );
+				stack.Remove( i );
+				active = stack.AddToTail( w );
+			}
+			// the main menu: click its item, the dialogs stay open
+			w->MouseMove( uiStatic.cursorX, uiStatic.cursorY );
+			mouseTarget = w;
+			w->KeyDown( key );
+			return;
+		}
+	}
 	if( Current() ) Current()->KeyDown( key );
 }
 
@@ -341,5 +428,9 @@ void CWindowStack::CharEvent( int key )
 void CWindowStack::MouseEvent( int x, int y )
 {
 	if( Current() ) Current()->MouseMove( x, y );
+	// hovering the main menu items behind a dialog lights them up, like on Windows
+	bool isRoot;
+	CMenuBaseWindow *w = WindowAt( x, y, &isRoot );
+	if( w && isRoot ) w->MouseMove( x, y );
 }
 

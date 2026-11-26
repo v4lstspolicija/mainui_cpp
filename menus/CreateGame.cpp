@@ -347,4 +347,9 @@ void CMenuCreateGame::Reload( void )
 	mapsListModel.Update();
 }
 
-ADD_MENU( menu_creategame, CMenuCreateGame, UI_CreateGame_Menu );
+// the old Xash "Create" menu is not used: F5 (the engine's default bind) and
+// menu_creategame open the Steam "Create Server" window
+
+void UI_SteamCreateServer_Menu( void );
+void UI_CreateGame_Menu( void ) { UI_SteamCreateServer_Menu(); }
+ADD_COMMAND( menu_creategame, UI_CreateGame_Menu );

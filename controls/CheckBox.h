@@ -76,7 +76,7 @@ public:
 	}
 
 	CColor colorText;
-private:
+protected:
 	Point m_scTextPos;
 	Size m_scTextSize;
 };

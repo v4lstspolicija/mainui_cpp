@@ -54,7 +54,7 @@ public:
 	void SetKeepSlider( int keepSlider ) { m_iKeepSlider = keepSlider; }
 
 	CImage imgSlider;
-private:
+protected:
 	float	m_flMinValue;
 	float	m_flMaxValue;
 	float	m_flCurValue;

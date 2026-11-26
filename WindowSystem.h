@@ -43,6 +43,7 @@ public:
 	void Remove( CMenuBaseWindow *menu );
 
 	bool IsVisible( const CMenuBaseWindow *menu ) const;
+	void Print( const char *tag ); // ui_windows: what is open
 
 	void VidInit( bool firstTime );
 	void Update( void );
@@ -55,6 +56,8 @@ private:
 	CUtlLinkedList<CMenuBaseWindow *> stack;
 
 	int active; // current active window
+	CMenuBaseWindow *WindowAt( int x, int y, bool *isRoot ); // the window a click would land in
+	CMenuBaseWindow *mouseTarget = NULL; // got the button press, gets the release
 };
 
 #endif // WINDOWSYSTEM_H

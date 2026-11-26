@@ -70,7 +70,7 @@ public:
 protected:
 	void _Event( int ev ) override;
 
-private:
+protected:
 	char	szBuffer[UI_MAX_FIELD_LINE];
 	int		iCursor;
 	int		iScroll;

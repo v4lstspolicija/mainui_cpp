@@ -41,6 +41,7 @@ public:
 
 	bool hasCzero;
 	CMenuPlayerModelView player;
+	CMenuAction name; // "THE PHOENIX FACTION", like the Windows class menu
 	CMenuAction text;
 
 	void ConfirmSelection()
@@ -58,9 +59,11 @@ private:
 	void classFocusCb( void *pExtra )
 	{
 		player.Show();
+		name.Show();
 		text.Show();
 		const char *sz = (const char *)pExtra;
 		const char *loctext = NULL;
+		const char *locname = NULL;
 		CUtlString model;
 		
 		struct ClassEntry {
@@ -69,6 +72,8 @@ private:
 			const char *labelT;
 			const char *labelCT;
 			int joinClass;
+			const char *nameT;
+			const char *nameCT;
 		};
 
 		static constexpr int JOINCLASS_AUTO_CS = 5;
@@ -76,13 +81,13 @@ private:
 
 		static const ClassEntry classTable[] =
 		{
-			{ "terror",   "urban",    "Cstrike_Terror_Label", "Cstrike_Urban_Label", 1 },
-			{ "leet",     "gsg9",     "Cstrike_Leet_Label", "Cstrike_GSG9_Label", 2 },
-			{ "arctic",   "sas",      "Cstrike_Arctic_Label", "Cstrike_SAS_Label", 3 },
-			{ "guerilla", "gign",     "Cstrike_Guerilla_Label", "Cstrike_GIGN_Label", 4 },
+			{ "terror",   "urban",    "Cstrike_Terror_Label", "Cstrike_Urban_Label", 1, "Cstrike_Terror_Name", "Cstrike_Urban_Name" },
+			{ "leet",     "gsg9",     "Cstrike_Leet_Label", "Cstrike_GSG9_Label", 2, "Cstrike_Leet_Name", "Cstrike_GSG9_Name" },
+			{ "arctic",   "sas",      "Cstrike_Arctic_Label", "Cstrike_SAS_Label", 3, "Cstrike_Arctic_Name", "Cstrike_SAS_Name" },
+			{ "guerilla", "gign",     "Cstrike_Guerilla_Label", "Cstrike_GIGN_Label", 4, "Cstrike_Guerilla_Name", "Cstrike_GIGN_Name" },
 		};
 
-		static const ClassEntry czeroClass = { "militia",  "spetsnaz", "Cstrike_Militia_Label", "Cstrike_Spetsnaz_Label", 5 };
+		static const ClassEntry czeroClass = { "militia",  "spetsnaz", "Cstrike_Militia_Label", "Cstrike_Spetsnaz_Label", 5, "Cstrike_Militia_Name", "Cstrike_Spetsnaz_Name" };
 
 		static constexpr int TOTAL_CLASSES = (int)(sizeof(classTable) / sizeof(classTable[0]));
 
@@ -93,17 +98,20 @@ private:
 			int joinClass = hasCzero ? JOINCLASS_AUTO_CZ : JOINCLASS_AUTO_CS;
 			command.Format( "joinclass %d", joinClass );
 			loctext = L( "Cstrike_AutoSelect_Label" );
+			locname = L( "Cstrike_Autoselect_Name" );
 			showModel = false;
 		}
 		else if( hasCzero && !strcmp( sz, czeroClass.modelT ) )
 		{
 			command.Format( "joinclass %d", czeroClass.joinClass );
 			loctext = L( czeroClass.labelT );
+			locname = L( czeroClass.nameT );
 		}
 		else if( hasCzero && !strcmp( sz, czeroClass.modelCT ) )
 		{
 			command.Format( "joinclass %d", czeroClass.joinClass );
 			loctext = L( czeroClass.labelCT );
+			locname = L( czeroClass.nameCT );
 		}
 		else
 		{
@@ -115,6 +123,7 @@ private:
 				{
 					command.Format( "joinclass %d", entry.joinClass );
 					loctext = L( entry.labelT );
+					locname = L( entry.nameT );
 					break;
 				}
 
@@ -122,6 +131,7 @@ private:
 				{
 					command.Format( "joinclass %d", entry.joinClass );
 					loctext = L( entry.labelCT );
+					locname = L( entry.nameCT );
 					break;
 				}
 			}
@@ -133,6 +143,8 @@ private:
 		if( !loctext )
 			loctext = "";
 		text.SetText( loctext );
+		// a missing string comes back as its key: show nothing then
+		name.SetText( locname && strncmp( locname, "Cstrike_", 8 ) ? locname : "" );
 
 		if( showModel && ui_showclassmodels && ui_showclassmodels->value ) // try to load model
 		{
@@ -191,22 +203,34 @@ public:
 void CClientJoinClass::_Init()
 {
 
-	player.SetRect( 400, 180, 400, 284 );
+	// the Windows class menu (classes/*.res): the 256x196 class picture in a 300x196 box with
+	// a thin border, the class name under it and the description under that (640x480 sizes
+	// times 1.6 here). The 3D model is shown in it (ui_class_model 0 = the Windows picture)
+	player.SetRect( 400, 180, 480, 314 );
 	player.backgroundColor = uiColorBlack;
-	player.colorStroke = uiPromptTextColor;
+	player.colorStroke = PackRGBA( 255, 255, 255, 56 );
 	player.iStrokeWidth = 1;
 	player.eFocusAnimation = QM_NOFOCUSANIMATION;
 	player.bDrawAsPlayer = false;
 	player.iFlags |= QMF_MOUSEONLY;
 	player.m_bCanCaptureFocus = false;
 
-	text.SetRect( 400, 500, 500, 200 );
+	name.SetRect( 400, 506, 520, 32 );
+	name.SetBackground( 0U );
+	name.iFlags |= QMF_INACTIVE;
+	name.SetCharSize( QM_SMALLERFONT );
+	name.eTextAlignment = QM_LEFT;
+	name.m_bLimitBySize = true;
+
+	text.SetRect( 400, 544, 520, 150 );
 	text.SetBackground( 0U );
 	text.iFlags |= QMF_INACTIVE;
 	text.SetCharSize( QM_TINYFONT );
+	text.eTextAlignment = QM_TOPLEFT;
 
 	szName = L( "Cstrike_Join_Class" );
 	AddItem( player );
+	AddItem( name );
 	AddItem( text );
 }
 
@@ -215,6 +239,7 @@ void CClientJoinClass::Reload()
 	keys[0].Reset();
 
 	text.SetText( "" );
+	name.SetText( "" );
 	player.eOverrideMode = CMenuPlayerModelView::PMV_SHOWIMAGE;
 	player.hPlayerImage = 0;
 	player.ent = EngFuncs::GetPlayerModel();
@@ -250,11 +275,13 @@ void CClientJoinClassT::_Init()
 	{
 		AddButton( '5', L( "Cstrike_Militia" ), "militia",
 			Point( 100, 380 ));
+		m_iEnterKey = '6';
 		AddButton( '6', L( "Cstrike_Auto_Select" ), "t_random",
 			Point( 100, 430 ));
 	}
 	else
 	{
+		m_iEnterKey = '5';
 		AddButton( '5', L( "Cstrike_Auto_Select" ), "t_random",
 			Point( 100, 430 ));
 	}
@@ -277,11 +304,13 @@ void CClientJoinClassCT::_Init()
 	{
 		AddButton( '5', L( "Cstrike_Spetsnaz" ), "spetsnaz",
 			Point( 100, 380 ));
+		m_iEnterKey = '6';
 		AddButton( '6', L( "Cstrike_Auto_Select" ), "ct_random",
 			Point( 100, 430 ));
 	}
 	else
 	{
+		m_iEnterKey = '5';
 		AddButton( '5', L( "Cstrike_Auto_Select" ), "ct_random",
 			Point( 100, 430 ));
 	}
