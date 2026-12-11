@@ -14,6 +14,7 @@ the Free Software Foundation, either version 3 of the License, or
 #include "ClientWindow.h"
 #include "ScrollView.h"
 #include "utlstring.h"
+#include <ctype.h>
 
 // ---------------------------------------------------------------------
 // HTML -> text
@@ -272,9 +273,17 @@ static bool MOTDIsWeb( const char *raw, const char *url )
 {
 	if( url && *url ) return true;
 	if( !raw || !strchr( raw, '<' )) return false;
-	static const char *tags[] = { "<html", "<body", "<br", "<img", "<table", "<div", "<font", "<center", "<p>", "<p ", "<style", "<a " };
-	for( const char *t : tags )
-		if( strcasestr( raw, t )) return true;
+	// any HTML tag: /top15 pages are often just a redirect (<meta http-equiv="refresh" ...>), an
+	// <iframe> or a <script> to the server's stats site -- as text they showed an empty window
+	for( const char *p = strchr( raw, '<' ); p; p = strchr( p + 1, '<' ))
+	{
+		const char *q = p + 1;
+		if( *q == '/' || *q == '!' ) q++; // </b>, <!DOCTYPE
+		if( !isalpha( (unsigned char)*q )) continue; // "<3", "a < b"
+		while( isalnum( (unsigned char)*q )) q++;
+		if( *q == '>' || *q == ' ' || *q == '/' || *q == '\t' || *q == '\n' || *q == '\r' )
+			return true;
+	}
 	return false;
 }
 
