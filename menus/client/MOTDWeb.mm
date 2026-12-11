@@ -35,7 +35,9 @@ static NSURL *s_lastURL;
 - (WKWebView *)webView:(WKWebView *)webView createWebViewWithConfiguration:(WKWebViewConfiguration *)configuration
 	forNavigationAction:(WKNavigationAction *)navigationAction windowFeatures:(WKWindowFeatures *)windowFeatures
 {
-	if( navigationAction.request.URL )
+	// only web pages: a steam:// or other app link could open some other app (e.g. a CrossOver Windows Steam)
+	NSString *scheme = navigationAction.request.URL.scheme.lowercaseString;
+	if( [scheme isEqualToString:@"http"] || [scheme isEqualToString:@"https"] )
 		[[NSWorkspace sharedWorkspace] openURL:navigationAction.request.URL];
 	return nil;
 }

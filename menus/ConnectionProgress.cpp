@@ -240,7 +240,7 @@ void CMenuConnectionProgress::_VidInit( void )
 	else stageLabel.Hide();
 
 	// the server's download address under everything, while loading
-	if( m_szDl[0] && m_iState != STATE_ERROR )
+	if( m_szDlShown[0] && m_iState != STATE_ERROR )
 	{
 		int h0 = m_iH;
 		SetDialogSize( m_iW, h0 + 22 );
@@ -287,11 +287,13 @@ void CMenuConnectionProgress::Frame( void )
 	// the download address arrives from the server while loading (engine cvar cl_downloadurl)
 	const char *dl = EngFuncs::GetCvarString( "cl_downloadurl" );
 	if( !dl ) dl = "";
-	if( strcmp( dl, m_szDl ))
+	// keep the last address we saw for this connection: the engine clears cl_downloadurl
+	// between resource batches, and the line must not blink off mid-download. It is reset
+	// to empty only when a fresh join starts (see Connect()).
+	if( dl[0] && strcmp( dl, m_szDl ))
 	{
 		Q_strncpy( m_szDl, dl, sizeof( m_szDl ));
-		if( !dl[0] ) m_szDlShown[0] = '\0';
-		else if( strncasecmp( dl, "http://", 7 ) && strncasecmp( dl, "https://", 8 ))
+		if( strncasecmp( dl, "http://", 7 ) && strncasecmp( dl, "https://", 8 ))
 			snprintf( m_szDlShown, sizeof( m_szDlShown ), "Download address \"%s\" isn't a web address: files come from the game server", dl );
 		else
 		{
@@ -453,6 +455,7 @@ void CMenuConnectionProgress::Connect( const char *server, bool fromMenu )
 	m_szFile[0] = m_szTime[0] = '\0';
 	if( m_iState == STATE_NONE || m_iState == STATE_ERROR )
 	{
+		m_szDl[0] = m_szDlShown[0] = '\0'; // a new join: forget the previous server's download address
 		m_iJoinAt = m_iStageAt = uiStatic.realTime;
 		m_szStageRaw[0] = '\0';
 		Q_strncpy( m_szStage, "Starting", sizeof( m_szStage ));

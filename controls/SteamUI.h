@@ -377,6 +377,10 @@ private:
 	void ThumbRect( int &ty, int &th );
 	bool m_bThumbDrag;
 	int m_iThumbGrab;
+	// drag anywhere in the rows to scroll (touchpad / no mouse): armed on press, becomes a real
+	// drag only past a small threshold so a tap still selects the row
+	bool m_bBodyArmed, m_bBodyDragged;
+	int m_iBodyGrabY, m_iBodyGrabTop;
 	// dragging a column header's right edge changes the column's width
 	int ResizeEdgeAt( void );
 	int m_iResizeCol;

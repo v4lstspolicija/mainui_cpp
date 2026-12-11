@@ -117,6 +117,7 @@ void CFontManager::VidInit( void )
 
 void CFontManager::DeleteAllFonts()
 {
+	m_iGeneration++;
 	for( int i = 0; i < m_Fonts.Count(); i++ )
 	{
 		delete m_Fonts[i];

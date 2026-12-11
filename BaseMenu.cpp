@@ -702,6 +702,14 @@ void UI_UpdateMenu( float flTime )
 	{
 		if( !uiStatic.menu.IsActive() )
 			UI_Main_Menu();
+		// started again for a new video mode (Options > Video > Apply): back on that page
+		// (not when the game joins the server it was on again: the player goes straight back in)
+		if( EngFuncs::GetCvarFloat( "ui_reopen_video" ))
+		{
+			EngFuncs::CvarSetValue( "ui_reopen_video", 0 );
+			if( !EngFuncs::GetCvarFloat( "host_rejoining" ))
+				EngFuncs::ClientCmd( false, "menu_steamoptions\nui_opt_tab 4\n" );
+		}
 
 		uiStatic.nextFrameActive = false;
 	}
@@ -1221,6 +1229,7 @@ void UI_Init( void )
 	ui_borderclip = EngFuncs::CvarRegister( "ui_borderclip", "0", FCVAR_ARCHIVE );
 	// Mac build: the launcher passes -console unless this is 0 (Options > Advanced)
 	EngFuncs::CvarRegister( "ui_mac_console", "1", FCVAR_ARCHIVE );
+	EngFuncs::CvarRegister( "ui_reopen_video", "0", FCVAR_ARCHIVE ); // 1: Options > Video opens after the restart for a new video mode
 	EngFuncs::CvarRegister( "ui_steam_login", "0", 0 );
 	// where the Internet tab's list comes from (read by the launcher): 0 auto, 1 website, 2 own key
 	EngFuncs::CvarRegister( "ui_serverlist_src", "0", FCVAR_ARCHIVE );

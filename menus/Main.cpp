@@ -425,7 +425,18 @@ void CMenuMain::VidInit( bool connected )
 	// Steam layout, in 1024x768 menu space measured from the Windows build:
 	// text left edge x=85, 51px per row, Quit at the bottom, logo under it
 	// (font size is in screen pixels, so it is scaled here)
-	stFont = CFontBuilder( "Trebuchet MS Bold", 24 * uiStatic.scaleY, 1000 ).Create();
+	// a new font only for a new size, or when the font manager deleted them all: one made on every
+	// screen change had the same texture name as the old one, and freeing either took the text away
+	{
+		static int stTall = -1, stGen = -1;
+		int tall = (int)( 24 * uiStatic.scaleY );
+		if( !stFont || tall != stTall || stGen != g_FontMgr->m_iGeneration )
+		{
+			stFont = CFontBuilder( "Trebuchet MS Bold", 24 * uiStatic.scaleY, 1000 ).Create();
+			stTall = tall;
+			stGen = g_FontMgr->m_iGeneration;
+		}
+	}
 	CMenuAction *items[] = { &stResume, &stDisconnect, &stPlayerList, &stNewGame, &stFindServers, &stOptions, &stQuit };
 	for( CMenuAction *it : items )
 	{

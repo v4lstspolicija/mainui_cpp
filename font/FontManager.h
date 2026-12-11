@@ -36,6 +36,8 @@ public:
 	void VidInit();
 
 	void DeleteAllFonts();
+	// goes up each time every font is deleted (a new screen scale): font handles kept elsewhere are gone then
+	int m_iGeneration = 0;
 	void DeleteFont( HFont hFont );
 
 	HFont GetFontByName( const char *name );

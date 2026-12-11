@@ -57,14 +57,18 @@ int S( int v )
 // when the screen scale changes, so the list starts again then
 static struct { int tall; HFont font; } s_Fonts[16];
 static int s_iNextFont;
-static float s_flFontsBase = -1.0f;
+static int s_iFontsGen = -1;
 
 static HFont FontOfTall( int tall )
 {
-	if( s_flFontsBase != BaseScaleY())
+	// the list holds while the font manager keeps its fonts (it deletes them all for a new screen
+	// scale): starting it again on any scale change made second fonts with the same texture names,
+	// and freeing one of them took the text of the other away
+	if( s_iFontsGen != g_FontMgr->m_iGeneration )
 	{
 		memset( s_Fonts, 0, sizeof( s_Fonts ));
-		s_flFontsBase = BaseScaleY();
+		s_iNextFont = 0;
+		s_iFontsGen = g_FontMgr->m_iGeneration;
 	}
 	for( int i = 0; i < 16; i++ )
 		if( s_Fonts[i].font && s_Fonts[i].tall == tall )
@@ -1437,6 +1441,8 @@ CSteamList::CSteamList()
 	bFramedHintText = false;
 	m_bThumbDrag = false;
 	m_iThumbGrab = 0;
+	m_bBodyArmed = m_bBodyDragged = false;
+	m_iBodyGrabY = m_iBodyGrabTop = 0;
 }
 
 void CSteamList::ScrollTo( int top )
@@ -1487,6 +1493,13 @@ bool CSteamList::KeyDown( int key )
 		if( UI_CursorInRect( m_scPos, headerSize ))
 			return true; // sorting happens on release
 	}
+	// arm drag-to-scroll anywhere in the rows (touchpad): a real drag only past a threshold,
+	// so a tap still falls through to select the row on release
+	if( UI::Key::IsLeftMouse( key ) && FBitSet( iFlags, QMF_HASMOUSEFOCUS ) && UI_CursorInRect( boxPos, boxSize ))
+	{
+		m_bBodyArmed = true; m_bBodyDragged = false;
+		m_iBodyGrabY = uiStatic.cursorY; m_iBodyGrabTop = iTopItem;
+	}
 	return BaseClass::KeyDown( key );
 }
 
@@ -1504,7 +1517,20 @@ bool CSteamList::MouseMove( int x, int y )
 			m_Disp[i + 1].width = Q_max( minW, m_flResizeStart[i + 1] - d ); // widen the stretching column by narrowing the next
 		return true;
 	}
-	// no touch-style drag scrolling of the rows (it made clicks jump the list)
+	// drag-to-scroll the rows (touchpad / no mouse): past a small threshold it becomes a real
+	// drag — the content follows the finger, like a phone list; a shorter move stays a click
+	if( m_bBodyArmed )
+	{
+		if( !g_bCursorDown ) { m_bBodyArmed = false; }
+		else
+		{
+			int dy = uiStatic.cursorY - m_iBodyGrabY;
+			if( !m_bBodyDragged && ( dy < 0 ? -dy : dy ) > S( 6 )) { m_bBodyDragged = true; bUserMoved = true; }
+			if( m_bBodyDragged && m_scChSize > 0 )
+				ScrollTo( m_iBodyGrabTop - dy / m_scChSize );
+			if( m_bBodyDragged ) return true;
+		}
+	}
 	if( m_bThumbDrag )
 	{
 		bUserMoved = true;
@@ -1669,6 +1695,12 @@ bool CSteamList::KeyUp( int key )
 {
 	bUserMoved = true; // the row under the mouse is selected on release
 	bool rowClick = false;
+	if( UI::Key::IsLeftMouse( key ) && ( m_bBodyDragged || m_bBodyArmed ))
+	{
+		bool dragged = m_bBodyDragged;
+		m_bBodyArmed = m_bBodyDragged = false;
+		if( dragged ) return true; // a drag-scroll, not a click: don't select or sort
+	}
 	if( UI::Key::IsLeftMouse( key ) && m_iResizeCol < 0 && !m_bThumbDrag && UI_CursorInRect( boxPos, boxSize ) &&
 		m_pModel && iTopItem + ( uiStatic.cursorY - boxPos.y ) / Q_max( 1, m_scChSize ) < m_pModel->GetRows())
 	{

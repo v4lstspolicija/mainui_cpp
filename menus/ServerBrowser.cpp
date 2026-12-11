@@ -609,6 +609,10 @@ public:
 	bool PassesFilters( const server_t &server ) const
 	{
 		if( server.fake && !server.favorite ) return false;
+		// Country is known from the IP before the server answers, so filter on it even while
+		// pending: the chosen country's list then fills in at once on refresh (an unknown
+		// country, country[0]==0, still shows).
+		if( filterCountry[0] && server.country[0] && !CountryPasses( server.country )) return false;
 		if( server.pending_info ) return true;
 		if( server.ping > filterPing ) return false;
 		if( filterEmpty == '0' && server.IsEmpty()) return false;
@@ -1467,13 +1471,20 @@ static float PingMeasured( const char *sadr )
 	int k = SentSlot( sadr, false );
 	float r = k >= 0 ? s_Sent[k].rtt : 0;
 	pthread_mutex_unlock( &s_PingLock );
+	// a measured round trip over ~1 s isn't a usable ping: it's a reply to a retry still timed
+	// from the first send (rtt = now - original t), so it read as nonsense like "5266 ms". Cap it
+	// like the fallback; real server pings are well under this.
+	if( r > 0.999f ) r = 0.999f;
 	return r;
 }
 static void ProbeAskAgain( const char *sadr ) { PingAgain( sadr ); }
 // a server shown without its bot count / language (the reply was lost): ask again every
 // 4 s, up to 6 times -- when the answer comes the filters run again and can hide it
+static bool JoinInProgress( void );
 static void ProbeRetryMissing( const char *sadr, bool needInfo, bool needRules )
 {
+	if( JoinInProgress())
+		return; // no extra queries while the game is joining a server (see JoinInProgress)
 	bool send = false;
 	pthread_mutex_lock( &s_PingLock );
 	int k = SentSlot( sadr, false );
@@ -1683,10 +1694,13 @@ static double PingFor( netadr_t adr, double refreshTime )
 	if( r > 0 ) return r;
 	// not measured yet (our own probe's reply hasn't come): time since THIS server was asked.
 	// (Time since the refresh started made servers asked late in a 10-second queue show
-	// seconds of "ping", up to 9999.)
+	// seconds of "ping", up to 9999.) A real GoldSrc round trip is well under a second, so
+	// cap this estimate: a server that hasn't answered our probe within ~1 s hasn't been
+	// measured, and showing the growing wait as "ping" read as nonsense like "7432 ms".
+	// The real round trip replaces this as soon as the reply arrives.
 	double since = SinceSent( sadr );
-	if( since >= 0 ) return since;
-	return EngFuncs::DoubleTime() - refreshTime;
+	if( since >= 0 ) return Q_min( since, 0.999 );
+	return Q_min( EngFuncs::DoubleTime() - refreshTime, 0.999 );
 }
 
 // ---- Steam master list (IGameServersService/GetServerList), saved by the launcher
@@ -1883,6 +1897,16 @@ static void LoadSteamList( void )
 	Con_DPrintf( "Steam server list: %d servers, %d hidden as spam\n", s_SteamList.Count(), s_iSteamHidden );
 }
 
+// joining a server (contacting it, its info and files, the map): the list's own queries wait. The
+// list stays open behind the connect window and kept asking thousands of servers, which filled the
+// home router while the game was joining: the server answered after 12 s, the first downloads hung
+// for 45 s and the server kicked the player for idling on the connect screen
+static bool JoinInProgress( void )
+{
+	const char *s = EngFuncs::GetCvarString( "cl_connect_stage" );
+	return s && s[0];
+}
+
 static bool s_bSteamActive;
 static CUtlVector<favlist_entry_t> s_QueryQueue;
 static int s_iQueryPos;
@@ -1895,7 +1919,7 @@ static void PumpQueries( void )
 	DrainInfoQueue();
 	double now = EngFuncs::DoubleTime();
 	if( s_flSeenSave && now > s_flSeenSave ) { s_flSeenSave = 0; SeenSave(); }
-	if( !s_QueryQueue.Count()) { last = now; budget = 0; return; }
+	if( !s_QueryQueue.Count() || JoinInProgress()) { last = now; budget = 0; return; } // (picks up where it was after the join)
 	budget = Q_min( budget + ( now - last ) * 320.0, 32.0 );
 	last = now;
 	for( ; budget >= 1.0 && s_iQueryPos < s_QueryQueue.Count(); budget -= 1.0, s_iQueryPos++ )
@@ -2330,12 +2354,23 @@ void UI_LanGame_Menu( void )
 	UI_ServerBrowser_Menu();
 }
 
+static void CountryOf( const char *sadr, char out[4] ); // defined below; needs only the IP
+
 server_t::server_t( netadr_t adr, const char *info, bool is_favorite, bool pending_info ) :
 	adr( adr ), favorite( is_favorite ), pending_info( pending_info ), vac( 0 ), steam( 0 ), steamOnly( 0 ), fake( 0 ), bots( 0 ),
 	prevPing( 0.0f ), pingChangedTime( 0.0f ),
 	prevNumcl( 0 ), playersChangedTime( 0.0f ), mapChangedTime( 0.0f )
 {
 	Q_strncpy( this->info, info, sizeof( this->info ));
+	// The country comes from the IP, not from the server's reply, so set it right away: the
+	// Country filter and its counts then work the moment a server is listed, not only after it
+	// answers (a slow or dropped reply used to leave the server country-less and hidden).
+	country[0] = 0;
+	// Guard the EngFuncs call: a file-scope server_t (staticServerSelect) is constructed at dylib
+	// load time, before the engine fills in EngFuncs, so calling it then would deref a null pointer
+	// and crash on launch. Such a static has no real address (NA_UNDEFINED); every runtime server does.
+	if( adr.type != NA_UNDEFINED )
+		CountryOf( EngFuncs::NET_AdrToString( adr ), country );
 }
 
 // strip ASCII control characters and surrounding spaces (ValveSoftware/halflife#4038)
@@ -2992,7 +3027,7 @@ void CMenuServerBrowser::RetryMissing( void )
 	}
 	if( m_bRetried || !s_bSteamActive || tabSwitch.GetState() != 0 )
 		return;
-	if( s_QueryQueue.Count()) { m_flQueueDone = 0; return; }
+	if( s_QueryQueue.Count() || JoinInProgress()) { m_flQueueDone = 0; return; }
 	double now = EngFuncs::DoubleTime();
 	if( !m_flQueueDone ) { m_flQueueDone = now; return; }
 	if( now - m_flQueueDone < 3.0 )
@@ -4346,10 +4381,11 @@ void CMenuServerBrowser::OnSteamTab( void )
 
 void CMenuServerBrowser::JoinPressed( void )
 {
-	if( CL_IsActive())
-		msgBox.Show();
-	else
-		JoinGame();
+	// just connect, even from an in-progress game (single- or multiplayer): the engine's
+	// connect drops the current game on its own. The old "exit current game, OK?" prompt only
+	// got in the way -- a double-click on the row already connected straight through -- and
+	// after cancelling it the button needed a second press to take.
+	JoinGame();
 }
 
 void CMenuServerBrowser::OpenContextMenu( void )

@@ -686,6 +686,7 @@ private:
 	// mouse
 	CSteamCheck reverseMouse, mouseFilter, autoAim, rawInput, lowLatency;
 	CSteamLabel lReverse, lFilter, lAutoAim, lRaw, lLowLat, lSens;
+	CSteamLabel lMacMouse, lMacKeys; // Mac tips: the Mac's mouse settings; Cmd = the Mac's keys
 	CSteamSlider sensitivity;
 	CSteamEntry sensText;
 
@@ -693,6 +694,7 @@ private:
 	CSteamLabel lSfx, lMp3, lSuit, lQuality, lMiles;
 	CSteamSlider sfxVol, mp3Vol, suitVol;
 	CSteamCombo quality;
+	CSteamCheck muteRadio;
 
 	// video
 	CSteamLabel lRenderer, lRes, lDisplay, lBright, lGamma, lVidNote;
@@ -910,37 +912,42 @@ void CSteamOptions::_Init()
 	keyList.SetupColumn( 2, L( "GameUI_Alternate" ), 0.22f );
 	keyList.bAllowSorting = false;
 	keyList.onRowClick = VoidCb( &CSteamOptions::KeyRowClicked ); // a click on a Key / Alternate cell sets that key
-	Place( pKeys, keyList, 12, 12, 480, 200 );
+	Place( pKeys, keyList, 12, 12, 480, 184 );
 	m_szKeyNote[0] = 0;
 	lKeyNote.szName = m_szKeyNote;
 	lKeyNote.bSmall = true;
 	lKeyNote.color = DimText;
-	Place( pKeys, lKeyNote, 12, 246, 480, 24 );
-	LabelAt( pKeys, lKeyCombo, L( "GameUI_KeyButton" ), 12, 218, 88, 24 );
-	Place( pKeys, keyCombo, 102, 218, 138, 24 );
-	LabelAt( pKeys, lAltCombo, L( "GameUI_Alternate" ), 250, 218, 80, 24 );
-	Place( pKeys, altCombo, 332, 218, 160, 24 );
+	Place( pKeys, lKeyNote, 12, 230, 480, 24 );
+	LabelAt( pKeys, lKeyCombo, L( "GameUI_KeyButton" ), 12, 202, 88, 24 );
+	Place( pKeys, keyCombo, 102, 202, 138, 24 );
+	LabelAt( pKeys, lAltCombo, L( "GameUI_Alternate" ), 250, 202, 80, 24 );
+	Place( pKeys, altCombo, 332, 202, 160, 24 );
 	keyCombo.iVisibleRows = altCombo.iVisibleRows = 16; // 100+ keys: more of them at once
 	FillKeyCombos();
 	keyCombo.onChanged = VoidCb( &CSteamOptions::KeyComboChanged0 );
 	altCombo.onChanged = VoidCb( &CSteamOptions::KeyComboChanged1 );
 	keyList.onChanged = VoidCb( &CSteamOptions::KeyRowChanged );
-	LabelAt( pKeys, lFind, "Find:", 124, 278, 34, 24 );
+	LabelAt( pKeys, lFind, "Find:", 124, 262, 34, 24 );
 	findKeys.iMaxLength = 30;
 	findKeys.onChanged = VoidCb( &CSteamOptions::FindChanged );
-	Place( pKeys, findKeys, 158, 278, 140, 24 );
+	Place( pKeys, findKeys, 158, 262, 140, 24 );
 	keysModel.pOwner = &keyList;
 	keysModel.onActivate = VoidCb( &CSteamOptions::SetKey );
 	keysModel.onDelete = VoidCb( &CSteamOptions::ClearKey );
 	btnDefaults.szName = L( "GameUI_UseDefaults" );
 	btnDefaults.onReleased = VoidCb( &CSteamOptions::ShowDefaultsBox );
-	Place( pKeys, btnDefaults, 12, 278, 105, 24 );
+	Place( pKeys, btnDefaults, 12, 262, 105, 24 );
 	btnSetKey.szName = L( "GameUI_SetNewKey" );
 	btnSetKey.onReleased = VoidCb( &CSteamOptions::SetKey );
-	Place( pKeys, btnSetKey, 310, 278, 84, 24 );
+	Place( pKeys, btnSetKey, 310, 262, 84, 24 );
 	btnClearKey.szName = L( "GameUI_ClearKey" );
 	btnClearKey.onReleased = VoidCb( &CSteamOptions::ClearKey );
-	Place( pKeys, btnClearKey, 408, 278, 84, 24 );
+	Place( pKeys, btnClearKey, 408, 262, 84, 24 );
+	// the game takes the keyboard (mac_keys.m in the engine): say how to reach the Mac's keys
+	LabelAt( pKeys, lMacKeys, "Mac tip: hold Cmd for the Mac's keys (Cmd+Tab, Cmd+Q, Cmd+F10 mute, Cmd+F11/F12 volume). "
+		"Without Cmd all keys are the game's.", 12, 292, 480, 46, true );
+	lMacKeys.bSmall = true;
+	lMacKeys.color = DimText;
 
 	grab.szTitle = L( "GameUI_Keyboard" );
 	grab.SetMessage( L( "GameUI_KeyboardPressKey" )[0] != 'G' ? L( "GameUI_KeyboardPressKey" ) : "Press a key or button to bind to this action." );
@@ -1016,6 +1023,12 @@ void CSteamOptions::_Init()
 		}
 	});
 	Place( pMouse, sensText, 320, 222, 48, 24 );
+	// the Mac's own mouse settings, and which of them still count in the game
+	LabelAt( pMouse, lMacMouse, "Mac tip: with Raw input on, the Mac's pointer speed and acceleration don't change your aim: "
+		"set it here only. For the same feel in the menus too, turn off acceleration: System Settings > Mouse > "
+		"Advanced > Pointer acceleration (trackpad: System Settings > Trackpad > Tracking speed).", 34, 268, 440, 60, true );
+	lMacMouse.bSmall = true;
+	lMacMouse.color = DimText;
 
 	// ---- Audio (OptionsSubAudio.res)
 	LabelAt( pAudio, lSfx, L( "GameUI_SoundEffectVolume" ), 42, 14, 200, 24 );
@@ -1036,6 +1049,10 @@ void CSteamOptions::_Init()
 	quality.LinkCvar( "s_lerping" );
 	Track( quality );
 	Place( pAudio, quality, 40, 226, 180, 24 );
+	muteRadio.szName = "Mute radio messages";
+	muteRadio.LinkCvar( "cl_radio_mute" ); // silences the radio voice lines (z/x/c menus)
+	Track( muteRadio );
+	Place( pAudio, muteRadio, 240, 226, 230, 24 );
 	LabelAt( pAudio, lMiles, L( "GameUI_Miles_Audio" ), 6, 270, 480, 72, true );
 	lMiles.bSmall = true;
 	lMiles.color = DimText;
@@ -1056,11 +1073,14 @@ void CSteamOptions::_Init()
 	Place( pVideo, renderer, 140, 16, 180, 24 );
 	LabelAt( pVideo, lRes, L( "GameUI_Resolution" ), 40, 50, 90, 24 );
 	Place( pVideo, resolution, 140, 50, 180, 24 );
+	// like Steam's: "Display mode" Normal / Widescreen picks which shape of resolutions the list above shows
+	// (Widescreen: every wider one, Mac screens included: a MacBook's 1470x956 is neither 16:9 nor 16:10)
 	LabelAt( pVideo, lDisplay, L( "GameUI_DisplayMode" ), 40, 84, 90, 24 );
-	aspect.AddItem( L( "GameUI_AspectNormal" )[0] != 'G' ? L( "GameUI_AspectNormal" ) : "Normal (4:3)", "4:3" );
-	aspect.AddItem( L( "GameUI_AspectWide16x9" )[0] != 'G' ? L( "GameUI_AspectWide16x9" ) : "Widescreen (16:9)", "16:9" );
-	aspect.AddItem( L( "GameUI_AspectWide16x10" )[0] != 'G' ? L( "GameUI_AspectWide16x10" ) : "Widescreen (16:10)", "16:10" );
-	aspect.AddItem( "All resolutions", "all" ); // (not a Windows choice: Mac screens come in other shapes)
+	// "Normal" = the old square-ish 4:3 screens (1024x768); the Steam game's wide ones are 16:9 and 16:10
+	// (Mac screens, 1.54 to 1.6, go with 16:10)
+	aspect.AddItem( "Normal (4:3)", "4:3" );
+	aspect.AddItem( "Widescreen (16:9)", "16:9" );
+	aspect.AddItem( "Widescreen (16:10)", "16:10" );
 	aspect.onChanged = VoidCb( &CSteamOptions::FillResolutions );
 	Place( pVideo, aspect, 140, 84, 180, 24 );
 	windowed.szName = L( "GameUI_Windowed" );
@@ -1204,9 +1224,9 @@ void CSteamOptions::_Init()
 	Track( steamLogin );
 	Place( pAdv, steamLogin, 40, 310, 440, 24 );
 	LabelAt( pAdv, lListSrc, "Server list from", 40, 340, 130, 24 );
-	listSrc.AddItem( "Automatic (normal)", "0" );
-	listSrc.AddItem( "Ready list (every start)", "1" );
-	listSrc.AddItem( "Own key (made on this Mac, once a day)", "2" );
+	listSrc.AddItem( "Automatic (recommended)", "0" );
+	listSrc.AddItem( "Ready-made list (our server / GitHub)", "1" );
+	listSrc.AddItem( "Build my own (needs a key)", "2" );
 	listSrc.LinkCvar( "ui_serverlist_src" );
 	Track( listSrc );
 	Place( pAdv, listSrc, 180, 340, 300, 24 );
@@ -1224,19 +1244,24 @@ void CSteamOptions::_Init()
 	listInfoBox.szTitle = "Server list";
 	listInfoBox.SetDialogSize( 540, 420 );
 	listInfoBox.SetMessage(
-		"The Internet tab shows real Counter-Strike 1.6 servers from Steam's list.\n\n"
-		"Steam's own list is full of fake servers: servers that pretend to have players, or "
-		"copies of the same server under many names. This game uses its own server list, made "
-		"for it and updated many times a day, with the fakes taken out. It downloads by itself "
-		"when the game starts. You don't have to set anything up.\n\n"
-		"While you look at the list, the game also checks the servers itself and hides any that "
-		"look fake. The ticks below the list can hide servers with bots and Russian or Romanian "
-		"servers.\n\n"
-		"Own key (optional, for experts): your Mac makes the list itself once a day. Click "
-		"\"Get a key\", log in with Steam, type any name (for example localhost), agree, and paste "
-		"the key here.\n\n"
-		"No internet? The last list is kept. Servers that stopped answering for two weeks are "
-		"hidden." );
+		"The Internet tab lists real Counter-Strike 1.6 servers.\n\n"
+		"Steam's own list is full of fakes - servers that pretend to have players, or the same "
+		"server copied under many names. So this game uses a cleaned-up list instead. The "
+		"\"Server list from\" setting picks how you get it:\n\n"
+		"1. Automatic (recommended): if you have set a Steam key (below), your Mac builds the "
+		"list itself; if not, it downloads our ready-made list. If the key ever fails, it falls "
+		"back to the ready-made list.\n\n"
+		"2. Ready-made list: always download our list - kept updated with the fakes removed and "
+		"published on our server, with a GitHub mirror as backup. Nothing to set up.\n\n"
+		"3. Build my own: your Mac asks Steam directly and strips the fakes itself, once a day. "
+		"Needs a free Steam Web API key - click \"Get a key\", sign in with Steam, type any name "
+		"(for example localhost), agree, and paste the key here.\n\n"
+		"While you browse, the game also probes servers and hides any that still look fake. The "
+		"ticks below the list can also hide bot servers and Russian or Romanian servers.\n\n"
+		"If a download fails - our server and the GitHub mirror both unreachable, or no internet "
+		"- the game keeps the last list it had, so the Internet tab is never empty. A brand-new "
+		"install that has no list yet uses a built-in list that ships with the game. Servers that "
+		"stop answering for two weeks drop off." );
 	listInfoBox.SetButtons( L( "GameUI_OK" ), NULL );
 	listInfoBox.Link( this );
 
@@ -1337,7 +1362,7 @@ void CSteamOptions::Show()
 	{
 		int w = EngFuncs::GetCvarFloat( "width" ), h = EngFuncs::GetCvarFloat( "height" );
 		float ar = h > 0 ? (float)w / h : 1.333f;
-		aspect.Select( fabs( ar - 16.0f / 9.0f ) < 0.05f ? 1 : fabs( ar - 1.6f ) < 0.05f ? 2 : fabs( ar - 4.0f / 3.0f ) < 0.05f ? 0 : 3 );
+		aspect.Select( ar < 1.4f ? 0 : ar >= 1.7f ? 1 : 2 );
 	}
 	FillResolutions();
 	windowed.bChecked = m_iOrigFullscreen == 0;
@@ -1352,30 +1377,54 @@ void CSteamOptions::FillResolutions()
 	char cur[64];
 	snprintf( cur, sizeof( cur ), "%d", m_iOrigMode );
 	resolution.Clear();
-	for( int pass = 0; pass < 2 && !resolution.Count(); pass++ ) // no mode of this shape: all of them
 	for( int i = 0; ; i++ )
 	{
 		const char *mode = EngFuncs::GetModeString( i );
 		if( !mode ) break;
 		int w = 0, h = 0;
 		sscanf( mode, "%dx%d", &w, &h );
-		if( h > 0 && strcmp( want, "all" ) && pass == 0 )
+		if( h > 0 )
 		{
+			// 4:3 (and 5:4): under 1.4; 16:9: 1.7 and wider; 16:10: between (a Mac's 1.54 too)
 			float ar = (float)w / h;
-			float target = !strcmp( want, "16:9" ) ? 16.0f / 9.0f : !strcmp( want, "16:10" ) ? 1.6f : 4.0f / 3.0f;
-			if( fabs( ar - target ) > 0.05f ) continue;
+			const char *shape = ar < 1.4f ? "4:3" : ar >= 1.7f ? "16:9" : "16:10";
+			if( strcmp( want, shape )) continue;
 		}
 		char idx[16], text[64];
 		snprintf( idx, sizeof( idx ), "%d", i );
 		snprintf( text, sizeof( text ), "%d x %d", w, h );
 		resolution.AddItem( text, idx );
 	}
-	// the window as it is now (dragged to any size: not one of the modes) is always there and picked
+	// this screen has no size of that shape (a MacBook has no 4:3 or 16:9 ones): say so, Apply changes nothing
+	if( !resolution.Count())
+	{
+		resolution.AddItem( "None on this screen", "-1" );
+		resolution.SelectValue( "-1" );
+		return;
+	}
+	// the size the game really runs at is the one picked (vid_mode can name another: a full screen at the
+	// screen's own size is a bit shorter under a MacBook's notch, 1470x923 for 1470x956)
 	int cw = (int)EngFuncs::GetCvarFloat( "width" ), ch = (int)EngFuncs::GetCvarFloat( "height" );
 	bool haveCur = false;
+	for( int pass = 0; pass < 2 && cw > 0; pass++ ) // the exact size first, then one a notch taller
+	for( int i = 0; i < resolution.Count(); i++ )
+	{
+		int mw = 0, mh = 0;
+		sscanf( EngFuncs::GetModeString( atoi( resolution.GetValue( i ))), "%dx%d", &mw, &mh );
+		if( mw == cw && ( pass == 0 ? mh == ch : ( mh > ch && mh <= ch + 64 )))
+		{
+			resolution.Select( i );
+			snprintf( cur, sizeof( cur ), "%s", resolution.GetValue( i ));
+			m_iOrigMode = atoi( cur );
+			return;
+		}
+	}
 	for( int i = 0; i < resolution.Count() && !haveCur; i++ )
 		if( !strcmp( resolution.GetValue( i ), cur )) haveCur = true;
-	if( !haveCur && cw > 0 && ch > 0 )
+	// the window as it is now (dragged to any size: not one of the modes) is there and picked, under its shape
+	float car = ch > 0 ? (float)cw / ch : 0;
+	const char *cshape = car < 1.4f ? "4:3" : car >= 1.7f ? "16:9" : "16:10";
+	if( !haveCur && cw > 0 && ch > 0 && !strcmp( want, cshape ))
 	{
 		char text[64];
 		snprintf( text, sizeof( text ), "%d x %d (now)", cw, ch );
@@ -1566,7 +1615,26 @@ void CSteamOptions::Apply()
 		EngFuncs::CvarSetValue( "r_metal", !stricmp( renderer.GetValue(), "gles3compat" ) ? 1.0f : 0.0f );
 		EngFuncs::CvarSetValue( "r_metal_v2", 1.0f );
 	}
-	if( mode != m_iOrigMode || fullscreen != m_iOrigFullscreen )
+	if(( mode != m_iOrigMode || fullscreen != m_iOrigFullscreen ) && EngFuncs::GetCvarFloat( "host_allow_restart" ) != 0.0f )
+	{
+		// like the Windows game: a new video mode starts the game again, and Options opens on the Video
+		// page (changed while running, the menu lost all its text). The mode is saved, then used at the start
+		EngFuncs::CvarSetValue( "vid_mode", mode );
+		// the engine starts at width x height (vid_mode is only stored)
+		int mw = 0, mh = 0;
+		const char *ms = EngFuncs::GetModeString( mode );
+		if( ms && sscanf( ms, "%dx%d", &mw, &mh ) == 2 && mw > 0 && mh > 0 )
+		{
+			EngFuncs::CvarSetValue( "width", mw );
+			EngFuncs::CvarSetValue( "height", mh );
+		}
+		EngFuncs::CvarSetValue( "fullscreen", fullscreen );
+		EngFuncs::CvarSetValue( "ui_reopen_video", 1 );
+		m_iOrigMode = mode;
+		m_iOrigFullscreen = fullscreen;
+		EngFuncs::ClientCmd( false, "host_writeconfig\nhost_restart\n" );
+	}
+	else if( mode != m_iOrigMode || fullscreen != m_iOrigFullscreen )
 	{
 		if( fullscreen == 0 && m_iOrigFullscreen != 0 )
 			EngFuncs::CvarSetValue( "fullscreen", 0 );
