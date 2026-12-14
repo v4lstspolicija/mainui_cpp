@@ -2440,6 +2440,22 @@ static void CountryOf( const char *sadr, char out[4] )
 void server_t::UpdateData( void )
 {
 	SanitizeServerField( name, Info_ValueForKey( info, "host" ), sizeof( name ));
+	{
+		// a name with nothing to see (spaces, colour codes, lone accent marks, zero-width marks): say so
+		bool visible = false;
+		for( const unsigned char *c = (const unsigned char *)name; *c && !visible; )
+		{
+			if( *c == '^' && c[1] >= '0' && c[1] <= '9' ) { c += 2; continue; }
+			if( *c == ' ' ) { c++; continue; }
+			if( *c == 0xCC || ( *c == 0xCD && c[1] < 0xB0 )) { c += 2; continue; }      // U+0300..036F combining marks
+			if( *c == 0xE2 && c[1] == 0x80 && ( c[2] >= 0x8B && c[2] <= 0x8F )) { c += 3; continue; } // zero-width
+			if( *c == 0xEF && c[1] == 0xBB && c[2] == 0xBF ) { c += 3; continue; }       // BOM
+			if( *c == 0xE3 && c[1] == 0x80 && c[2] == 0x80 ) { c += 3; continue; }       // ideographic space
+			visible = true;
+		}
+		if( !visible )
+			Q_strncpy( name, "(no name)", sizeof( name ));
+	}
 	SanitizeServerField( mapname, Info_ValueForKey( info, "map" ), sizeof( mapname ));
 	Q_strncpy( ipstr, EngFuncs::NET_AdrToString( adr ), sizeof( ipstr ));
 	CountryOf( ipstr, country );
@@ -2545,6 +2561,13 @@ void CMenuGameListModel::OnActivateEntry( int line )
 {
 	if( !servers.IsValidIndex( line ))
 		return;
+	// a double-click joins only the server the first click picked: if another row slid onto that
+	// line in between, this click just picks it
+	if( haveSelAdr && EngFuncs::NET_CompareAdr( &servers[line].adr, &selAdr ))
+	{
+		selAdr = servers[line].adr; // picked now: the next double-click joins it
+		return;
+	}
 
 	CMenuServerBrowser::Connect( servers[line] );
 }
@@ -4699,7 +4722,11 @@ void CMenuServerBrowser::AddServerToList( netadr_t adr, const char *info )
 				{
 					const server_t &o = ( *lists[l] )[k];
 					if( o.maxcl == probe.maxcl && !stricmp( o.name, probe.name ) && !stricmp( o.mapname, probe.mapname ))
-						lists[l]->Remove( k );
+					{
+						// visible rows through RemoveRow: it keeps the picked row and the view in place
+						// (a raw Remove slid every row below up one line, under the pointer, between clicks)
+						if( l == 0 ) gameListModel.RemoveRow( k ); else lists[l]->Remove( k );
+					}
 				}
 			gameListModel.Update();
 			OnChangeSelectedServer();
