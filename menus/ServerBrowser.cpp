@@ -936,6 +936,7 @@ public:
 	void QueryServerList( const CUtlVector<favlist_entry_t> &list );
 	void RetryMissing( void );
 	bool m_bRetried = false;
+	void PumpPings( void );
 	double m_flFinalSort = 0;
 	double m_flQueueDone = 0;
 	void FavoriteServer( void );
@@ -1071,11 +1072,17 @@ static void SanitizeServerField( char *dst, const char *src, size_t size );
 static struct { char sadr[48]; double t; float rtt; signed char vac; unsigned char bots; unsigned char players, stage, fake, reprobe; char name[64], name2[64];
 	unsigned char rules; unsigned short rulesGot; unsigned char rulesTotal; char lang[12]; bool dlRuRo; unsigned char steam; bool nonSteamOk;
 	double tRetry; unsigned char retries;
-	unsigned char own, posted; } s_Sent[SENT_SLOTS]; // rules: 0 not asked, 1 asked, 2 read
+	unsigned char own, posted;
+	double pt, lastSend; float calm; bool calmAsked; } s_Sent[SENT_SLOTS]; // rules: 0 not asked, 1 asked, 2 read
 // own: a GoldSrc server asked only by our thread (one packet per server, not one by the engine
 // as well: two queries per server at 250/s clogged home routers and showed pings 2-3x too high);
 // its info reply is turned into the engine's info string here and handed to the list (s_InfoQ).
 // posted: that was done for this query, so the 2 s name re-check doesn't touch the row again.
+// pt: when the query whose answer we time went out (0 = none on its way); lastSend: any query.
+// rtt: the answer to the first query, taken while hundreds a second go out, so often too high.
+// calm: the best of up to 3 later pings, a few at a time once the list is in (PumpPings): shown
+// instead of rtt. (Idea: mainui_cpp 035bf89, which pings each server again after its info reply.)
+static int s_iSentGen; // goes up with every refresh (ClearSent)
 static unsigned int SentHash( const char *s ) { unsigned int h = 2166136261u; while( *s ) h = ( h ^ (unsigned char)*s++ ) * 16777619u; return h; }
 static int SentSlot( const char *sadr, bool create )
 {
@@ -1103,6 +1110,8 @@ static int SentSlot( const char *sadr, bool create )
 #include <fcntl.h>
 #include <time.h>
 #include <sys/stat.h>
+#include <sys/time.h>
+#include <sys/uio.h>
 static pthread_mutex_t s_PingLock = PTHREAD_MUTEX_INITIALIZER;
 static void SeenAnswer( const char *sadr );
 static int s_iPingSock = -1;
@@ -1267,10 +1276,26 @@ static void *PingThread( void * )
 	unsigned char buf[1400];
 	for( ;; )
 	{
-		struct sockaddr_in from;
-		socklen_t fl = sizeof( from );
-		ssize_t n = recvfrom( s_iPingSock, buf, sizeof( buf ), 0, (struct sockaddr *)&from, &fl );
+		struct sockaddr_in from = {};
+		struct iovec iov = { buf, sizeof( buf ) };
+		union { struct cmsghdr align; char space[CMSG_SPACE( sizeof( struct timeval ))]; } ctl;
+		struct msghdr mh = {};
+		mh.msg_name = &from; mh.msg_namelen = sizeof( from );
+		mh.msg_iov = &iov; mh.msg_iovlen = 1;
+		mh.msg_control = &ctl; mh.msg_controllen = sizeof( ctl );
+		ssize_t n = recvmsg( s_iPingSock, &mh, 0 );
 		double now = PingClock();
+		// when the packet reached the Mac, not when this thread got to it (answers come in bunches)
+		if( n > 0 )
+			for( struct cmsghdr *cm = CMSG_FIRSTHDR( &mh ); cm; cm = CMSG_NXTHDR( &mh, cm ))
+				if( cm->cmsg_level == SOL_SOCKET && cm->cmsg_type == SCM_TIMESTAMP )
+				{
+					struct timeval tv, cur;
+					memcpy( &tv, CMSG_DATA( cm ), sizeof( tv ));
+					gettimeofday( &cur, NULL );
+					double waited = ( cur.tv_sec - tv.tv_sec ) + ( cur.tv_usec - tv.tv_usec ) * 1e-6;
+					if( waited > 0 && waited < 1.0 ) now -= waited;
+				}
 		if( n >= 9 && buf[0] == 0xFE && buf[1] == 0xFF && buf[2] == 0xFF && buf[3] == 0xFF )
 		{
 			// a split reply: the rules list is often longer than one packet
@@ -1353,8 +1378,15 @@ static void *PingThread( void * )
 			SeenAnswer( sadr );
 		if( k >= 0 && s_Sent[k].t > 0 )
 		{
-			if( s_Sent[k].rtt <= 0 )
-				s_Sent[k].rtt = (float)( now - s_Sent[k].t );
+			float trip = s_Sent[k].pt > 0 ? (float)Q_max( now - s_Sent[k].pt, 0.0001 ) : 0;
+			if( trip > 0 && s_Sent[k].calmAsked )
+			{
+				if( trip < 1.5f && ( s_Sent[k].calm <= 0 || trip < s_Sent[k].calm ))
+					s_Sent[k].calm = trip;
+			}
+			else if( s_Sent[k].rtt <= 0 )
+				s_Sent[k].rtt = trip > 0 ? trip : (float)( now - s_Sent[k].t );
+			s_Sent[k].pt = 0; // answered: the challenge / info packets that follow aren't a ping
 			if( vac ) { s_Sent[k].vac = vac; s_Sent[k].bots = bots < 0 ? 0 : bots; s_Sent[k].players = players; }
 			if( steam ) s_Sent[k].steam = steam;
 			if( name[0] && !s_Sent[k].name[0] ) Q_strncpy( s_Sent[k].name, name, sizeof( s_Sent[k].name ));
@@ -1386,6 +1418,10 @@ static void *PingThread( void * )
 			}
 			challengeForPlayers = s_Sent[k].stage == 1;
 		}
+		// a calm ping only wanted the round trip: nothing more to ask when the info is known
+		bool wantInfo = k >= 0 && ( !s_Sent[k].calmAsked || !s_Sent[k].vac || ( s_Sent[k].own && !s_Sent[k].posted ) ||
+			( s_Sent[k].reprobe == 1 && !s_Sent[k].name2[0] ));
+		if( k >= 0 && ( askPlayers || askRules || buf[4] == 'A' )) s_Sent[k].lastSend = PingClock();
 		pthread_mutex_unlock( &s_PingLock );
 		if( askPlayers )
 			sendto( s_iPingSock, "\xFF\xFF\xFF\xFFU\xFF\xFF\xFF\xFF", 9, 0, (struct sockaddr *)&from, sizeof( from ));
@@ -1409,7 +1445,7 @@ static void *PingThread( void * )
 				memcpy( q2 + 5, buf + 5, 4 );
 				sendto( s_iPingSock, q2, sizeof( q2 ), 0, (struct sockaddr *)&from, sizeof( from ));
 			}
-			else
+			else if( wantInfo )
 			{
 				unsigned char q2[25 + 4];
 				memcpy( q2, "\xFF\xFF\xFF\xFFTSource Engine Query", 25 );
@@ -1426,6 +1462,9 @@ static void PingSend( const char *sadr, bool own = false )
 	{
 		s_iPingSock = socket( AF_INET, SOCK_DGRAM, 0 );
 		if( s_iPingSock < 0 ) return;
+		int on = 1, room = 1 << 20; // room for a burst of answers: a full buffer drops them
+		setsockopt( s_iPingSock, SOL_SOCKET, SO_TIMESTAMP, &on, sizeof( on ));
+		setsockopt( s_iPingSock, SOL_SOCKET, SO_RCVBUF, &room, sizeof( room ));
 		pthread_t t;
 		if( pthread_create( &t, NULL, PingThread, NULL )) { close( s_iPingSock ); s_iPingSock = -1; return; }
 		pthread_detach( t );
@@ -1444,12 +1483,13 @@ static void PingSend( const char *sadr, bool own = false )
 	int k = SentSlot( sadr, true );
 	if( k >= 0 ) { s_Sent[k].t = PingClock(); s_Sent[k].rtt = 0; s_Sent[k].vac = 0; s_Sent[k].bots = 0; s_Sent[k].stage = 0; s_Sent[k].name[0] = 0; s_Sent[k].name2[0] = 0; s_Sent[k].reprobe = 0;
 		s_Sent[k].rules = 0; s_Sent[k].rulesGot = 0; s_Sent[k].rulesTotal = 0; s_Sent[k].lang[0] = 0; s_Sent[k].dlRuRo = false; s_Sent[k].steam = 0; s_Sent[k].nonSteamOk = false;
-		s_Sent[k].tRetry = 0; s_Sent[k].retries = 0; s_Sent[k].own = own; s_Sent[k].posted = 0; }
+		s_Sent[k].tRetry = 0; s_Sent[k].retries = 0; s_Sent[k].own = own; s_Sent[k].posted = 0;
+		s_Sent[k].pt = s_Sent[k].lastSend = s_Sent[k].t; s_Sent[k].calm = 0; s_Sent[k].calmAsked = false; }
 	pthread_mutex_unlock( &s_PingLock );
 	sendto( s_iPingSock, q, sizeof( q ), 0, (struct sockaddr *)&to, sizeof( to ));
 }
 // second info query without resetting what the first one found
-static void PingAgain( const char *sadr )
+static void PingAgain( const char *sadr, bool calm = false )
 {
 	if( s_iPingSock < 0 ) return;
 	char host[48];
@@ -1462,18 +1502,37 @@ static void PingAgain( const char *sadr )
 	to.sin_port = htons( atoi( colon + 1 ));
 	if( inet_pton( AF_INET, host, &to.sin_addr ) != 1 ) return;
 	static const char q[] = "\xFF\xFF\xFF\xFFTSource Engine Query";
+	pthread_mutex_lock( &s_PingLock );
+	int k = SentSlot( sadr, false );
+	if( k >= 0 )
+	{
+		// timed from this send. (It was timed from the first one: a lost reply showed as 999 ms)
+		double now = PingClock();
+		if( now - s_Sent[k].lastSend > 1.0 ) { s_Sent[k].pt = now; s_Sent[k].calmAsked = calm; }
+		s_Sent[k].lastSend = now;
+	}
+	pthread_mutex_unlock( &s_PingLock );
 	sendto( s_iPingSock, q, sizeof( q ), 0, (struct sockaddr *)&to, sizeof( to ));
+}
+// one calm ping; not while an answer to something else may still be on its way from that server
+// (it would be taken for this ping's answer and read far too low)
+static bool PingCalm( const char *sadr )
+{
+	pthread_mutex_lock( &s_PingLock );
+	int k = SentSlot( sadr, false );
+	bool ok = k >= 0 && s_Sent[k].t > 0 && s_Sent[k].rtt > 0 && PingClock() - s_Sent[k].lastSend > 2.0;
+	pthread_mutex_unlock( &s_PingLock );
+	if( ok ) PingAgain( sadr, true );
+	return ok;
 }
 // measured round trip, or <= 0 while unknown
 static float PingMeasured( const char *sadr )
 {
 	pthread_mutex_lock( &s_PingLock );
 	int k = SentSlot( sadr, false );
-	float r = k >= 0 ? s_Sent[k].rtt : 0;
+	float r = k < 0 ? 0 : s_Sent[k].calm > 0 ? s_Sent[k].calm : s_Sent[k].rtt;
 	pthread_mutex_unlock( &s_PingLock );
-	// a measured round trip over ~1 s isn't a usable ping: it's a reply to a retry still timed
-	// from the first send (rtt = now - original t), so it read as nonsense like "5266 ms". Cap it
-	// like the fallback; real server pings are well under this.
+	// over ~1 s isn't a usable ping (a very late reply): cap it like the fallback in PingFor
 	if( r > 0.999f ) r = 0.999f;
 	return r;
 }
@@ -1645,7 +1704,7 @@ static int ProbeFake( const char *sadr, const char * )
 	}
 	return fake;
 }
-static void ClearSent( void ) { pthread_mutex_lock( &s_PingLock ); memset( s_Sent, 0, sizeof( s_Sent )); s_iInfoHead = s_iInfoTail = 0; pthread_mutex_unlock( &s_PingLock ); }
+static void ClearSent( void ) { s_iSentGen++; pthread_mutex_lock( &s_PingLock ); memset( s_Sent, 0, sizeof( s_Sent )); s_iInfoHead = s_iInfoTail = 0; pthread_mutex_unlock( &s_PingLock ); }
 static const bool s_bOwnQueries = true;
 void UI_AddServerToList( netadr_t adr, const char *info );
 // the answers our thread read: into the list, a few hundred a frame at most
@@ -1674,6 +1733,7 @@ static void PingSend( const char *sadr, bool = false ) { int k = SentSlot( sadr,
 static const bool s_bOwnQueries = false;
 static void DrainInfoQueue( void ) { }
 static float PingMeasured( const char * ) { return 0; }
+static bool PingCalm( const char * ) { return false; }
 static void ProbeExtra( const char *, int *vac, int *bots ) { *vac = 0; *bots = 0; }
 static int ProbeSteam( const char * ) { return 0; }
 int UI_ServerIsVac( const char * ) { return 0; }
@@ -1684,7 +1744,7 @@ static bool ProbeDlRuRo( const char * ) { return false; }
 static void ProbeRetryMissing( const char *, bool, bool ) { }
 static void ProbeAskAgain( const char * ) { }
 static double SinceSent( const char *sadr ) { int k = SentSlot( sadr, false ); return k >= 0 && s_Sent[k].t > 0 ? EngFuncs::DoubleTime() - s_Sent[k].t : -1; }
-static void ClearSent( void ) { memset( s_Sent, 0, sizeof( s_Sent )); }
+static void ClearSent( void ) { s_iSentGen++; memset( s_Sent, 0, sizeof( s_Sent )); }
 #endif
 static void MarkSent( const char *sadr, bool own = false ) { PingSend( sadr, own ); }
 static double PingFor( netadr_t adr, double refreshTime )
@@ -3071,6 +3131,73 @@ void CMenuServerBrowser::RetryMissing( void )
 	Con_DPrintf( "Server browser: asking %d servers again\n", again.Count());
 }
 
+// Calm pings: once the queries are out, every server that answered is pinged again, 120 a second
+// (rows on screen first), in 3 rounds; the best one counts. The first round trips are taken while
+// hundreds of queries a second and their answers fill the line, and they stayed in the list.
+void CMenuServerBrowser::PumpPings( void )
+{
+	static CUtlVector<netadr_t> list;
+	static int gen = -1, tab = -1, pos, round;
+	static double quiet, roundStart, last, budget;
+	double now = EngFuncs::DoubleTime();
+	int cur = tabSwitch.GetState();
+	if( gen != s_iSentGen || tab != cur )
+	{
+		gen = s_iSentGen; tab = cur;
+		list.RemoveAll();
+		pos = round = 0;
+		quiet = now;
+	}
+	if( m_bLanOnly || m_bNoQuery || cur < 0 || cur >= INTERNET_TAB_COUNT || round >= 3 )
+		return;
+	if( s_QueryQueue.Count() || JoinInProgress()) { quiet = last = now; budget = 0; return; }
+	if( now - quiet < 1.5 )
+		return; // the last answers are still coming in
+
+	CUtlVector<server_t> &buf = m_InternetServers[cur];
+	if( !list.Count())
+	{
+		if( round && now - roundStart < 2.2 )
+			return; // (PingCalm leaves a server alone for 2 s)
+		int top = Q_max( gameList.GetTopItem(), 0 ), rows = gameListModel.servers.Count();
+		for( int i = 0; i < rows; i++ )
+			list.AddToTail( gameListModel.servers[( top + i ) % rows].adr );
+		// with a latency filter on, also the ones it hid: their first ping may have been too high
+		if( gameListModel.filterPing < MAX_PING )
+			FOR_EACH_VEC( buf, i )
+				if( gameListModel.FindAdr( buf[i].adr ) < 0 ) list.AddToTail( buf[i].adr );
+		if( !list.Count())
+			return;
+		pos = 0; roundStart = last = now; budget = 0;
+	}
+	budget = Q_min( budget + ( now - last ) * 120.0, 8.0 );
+	last = now;
+	for( ; budget >= 1.0 && pos < list.Count(); pos++ )
+		if( PingCalm( EngFuncs::NET_AdrToString( list[pos] ))) budget -= 1.0;
+	if( pos < list.Count())
+	{
+		roundStart = now; // (from the round's last ping)
+		return;
+	}
+	if( now - roundStart < 1.5 )
+		return; // this round's last answers
+
+	list.RemoveAll();
+	roundStart = now;
+	round++;
+	if( gameListModel.filterPing < MAX_PING )
+		for( int i = 0; i < buf.Count(); i++ )
+		{
+			float r = PingMeasured( EngFuncs::NET_AdrToString( buf[i].adr ));
+			if( r > 0 && r <= gameListModel.filterPing && gameListModel.FindAdr( buf[i].adr ) < 0 )
+				gameListModel.AddServerToList( buf[i].adr, buf[i].info, buf[i].favorite );
+		}
+	gameListModel.UpdateMeasuredPings();
+	if( !gameListModel.Anchored()) // (the user isn't looking through the list)
+		gameListModel.Sort( gameListModel.SortColumn(), gameListModel.SortAscend());
+	Con_DPrintf( "Server browser: ping round %d done\n", round );
+}
+
 // Steam's "Refresh all": empty the list and fill it again from scratch, sorted as the
 // servers answer. ("Quick refresh" keeps the rows and updates them in place.)
 void CMenuServerBrowser::RefreshAll()
@@ -3421,6 +3548,7 @@ void CMenuServerBrowser::Draw( void )
 		UpdateCountryCounts();
 	}
 	RetryMissing();
+	PumpPings();
 	gameListModel.UpdateMeasuredPings();
 	SaveFoundFakes( false );
 	gameListModel.SortIfDirty();
