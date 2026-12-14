@@ -1095,6 +1095,10 @@ CSteamCombo::CSteamCombo()
 	iVisibleRows = 10;
 	m_iRowH = 18;
 	bMulti = false;
+	m_bBarDrag = false;
+	m_iBarGrab = 0;
+	bSearch = false;
+	m_szFind[0] = 0;
 	m_szMarks[0] = m_szMarkText[0] = 0;
 	bUpdateImmediately = false;
 }
@@ -1210,22 +1214,54 @@ void CSteamCombo::UpdateEditable()
 	SelectValue( CvarString(), false );
 }
 
+void CSteamCombo::UpdateShown( void )
+{
+	m_Shown.RemoveAll();
+	// with check boxes: the ticked ones first
+	for( int pass = bMulti ? 0 : 1; pass < 2; pass++ )
+		FOR_EACH_VEC( m_Names, i )
+		{
+			if( bMulti && Marked( m_Values[i] ) != ( pass == 0 )) continue;
+			if( m_szFind[0] && !strcasestr( m_Names[i], m_szFind ) && stricmp( m_Values[i], m_szFind )) continue;
+			m_Shown.AddToTail( i );
+		}
+	m_iTop = 0;
+	m_iHover = m_Shown.Count() ? 0 : -1;
+	// typing a code or the start of a name: that entry first under the cursor
+	if( m_szFind[0] )
+		for( int pass = 0; pass < 2; pass++ )
+			FOR_EACH_VEC( m_Shown, k )
+				if( pass == 0 ? !stricmp( m_Values[m_Shown[k]], m_szFind ) : !strncasecmp( m_Names[m_Shown[k]], m_szFind, strlen( m_szFind )))
+				{
+					m_iHover = k;
+					m_iTop = bound( 0, k - Rows() + 1, Q_max( 0, m_Shown.Count() - Rows()));
+					return;
+				}
+}
+
 void CSteamCombo::Open()
 {
 	if( !m_Names.Count()) return;
 	m_bOpen = true;
 	m_iRowH = S( 18 );
-	int rows = Q_min( iVisibleRows, m_Names.Count());
+	m_bBarDrag = false;
+	m_szFind[0] = 0;
+	UpdateShown();
+	int rows = Rows();
 	// as wide as the longest choice (the field itself shows "..." when it's narrower)
 	int lw = m_scSize.w;
-	FOR_EACH_VEC( m_Names, i ) lw = Q_max( lw, TextWide( Font(), m_Names[i] ) + S( bMulti ? 36 : 16 ));
+	FOR_EACH_VEC( m_Names, i ) lw = Q_max( lw, TextWide( Font(), m_Names[i] ) + S( bMulti ? 36 : 16 ) + BarWidth());
 	lw = Q_min( lw, ScreenWidth - 4 );
-	m_ListSize = Size( lw, rows * m_iRowH + 2 );
+	m_ListPos = Point( 0, 0 );
+	m_ListSize = Size( lw, ListY() + rows * m_iRowH + 1 );
 	m_ListPos = Point( Q_min( m_scPos.x, ScreenWidth - lw - 2 ), m_scPos.y + m_scSize.h );
 	if( m_ListPos.y + m_ListSize.h > ScreenHeight )
-		m_ListPos.y = m_scPos.y - m_ListSize.h;
-	m_iTop = bound( 0, m_iSel - rows / 2, m_Names.Count() - rows );
-	m_iHover = m_iSel;
+		m_ListPos.y = Q_max( 0, m_scPos.y - m_ListSize.h );
+	if( !bMulti )
+	{
+		m_iTop = bound( 0, m_iSel - rows / 2, m_Names.Count() - rows );
+		m_iHover = m_iSel;
+	}
 	g_pSteamPopup = this;
 }
 
@@ -1256,35 +1292,75 @@ bool CSteamCombo::KeyUp( int key )
 	return false;
 }
 
+int CSteamCombo::BarWidth() const
+{
+	return m_Names.Count() > iVisibleRows ? S( 18 ) : 0;
+}
+
+void CSteamCombo::BarThumb( int &ty, int &th ) const
+{
+	int n = m_Shown.Count(), rows = Rows(), y = ListY(), h = rows * m_iRowH;
+	th = n > rows ? Q_min( h, Q_max( S( 28 ), h * rows / n )) : h;
+	ty = y + ( n > rows ? ( h - th ) * m_iTop / ( n - rows ) : 0 );
+	if( m_bBarDrag ) // held: exactly under the pointer
+		ty = bound( y, uiStatic.cursorY - m_iBarGrab, y + h - th );
+}
+
+// every frame while the bar is held: the pointer may be anywhere
+void CSteamCombo::DragBar( void )
+{
+	if( !m_bBarDrag ) return;
+	if( !g_bCursorDown ) { m_bBarDrag = false; return; }
+	int n = m_Shown.Count(), rows = Rows(), ty, th;
+	BarThumb( ty, th );
+	int range = rows * m_iRowH - th;
+	if( range > 0 && n > rows )
+		m_iTop = bound( 0, (( ty - ListY()) * ( n - rows ) + range / 2 ) / range, n - rows );
+}
+
 bool CSteamCombo::PopupMouseMove( int x, int y )
 {
-	if( UI_CursorInRect( m_ListPos, m_ListSize ))
-		m_iHover = m_iTop + ( y - m_ListPos.y - 1 ) / m_iRowH;
+	if( m_bBarDrag ) { DragBar(); return true; }
+	if( x >= m_ListPos.x + m_ListSize.w - BarWidth()) return true; // on the bar: no entry is under the pointer
+	if( UI_CursorInRect( m_ListPos, m_ListSize ) && y >= ListY())
+	{
+		int k = m_iTop + ( y - ListY()) / m_iRowH;
+		if( m_Shown.IsValidIndex( k )) m_iHover = k;
+	}
 	return true;
 }
 
 bool CSteamCombo::PopupKey( int key, bool down )
 {
 	if( !m_bOpen ) return false;
-	int rows = Q_min( iVisibleRows, m_Names.Count());
+	int rows = Rows(), n = m_Shown.Count();
 
 	if( UI::Key::IsMouseWheel( key ))
 	{
 		if( down )
-		{
-			m_iTop += ( key == K_MWHEELUP ? -1 : 1 ) * WheelRows();
-			m_iTop = bound( 0, m_iTop, m_Names.Count() - rows );
-		}
+			m_iTop = bound( 0, m_iTop + ( key == K_MWHEELUP ? -1 : 1 ) * WheelRows(), Q_max( 0, n - rows ));
 		return true;
 	}
 
 	if( UI::Key::IsLeftMouse( key ))
 	{
-		if( !down ) return true;
+		if( !down ) { m_bBarDrag = false; return true; }
 		if( UI_CursorInRect( m_ListPos, m_ListSize ))
 		{
-			int i = m_iTop + ( uiStatic.cursorY - m_ListPos.y - 1 ) / m_iRowH;
-			Choose( i );
+			if( uiStatic.cursorY < ListY()) return true; // the search box: typing works at once anyway
+			// the scrollbar (and a little beside it) never picks an entry
+			if( BarWidth() && uiStatic.cursorX >= m_ListPos.x + m_ListSize.w - BarWidth() - S( 4 ))
+			{
+				int ty, th;
+				BarThumb( ty, th );
+				m_iBarGrab = uiStatic.cursorY >= ty && uiStatic.cursorY < ty + th ? uiStatic.cursorY - ty : th / 2;
+				m_bBarDrag = true;
+				DragBar();
+				return true;
+			}
+			int k = m_iTop + ( uiStatic.cursorY - ListY()) / m_iRowH;
+			if( !m_Shown.IsValidIndex( k )) return true; // the empty space under a few matches
+			Choose( m_Shown[k] );
 			PlayLocalSound( uiStatic.sounds[SND_LAUNCH] );
 			return true;
 		}
@@ -1295,22 +1371,44 @@ bool CSteamCombo::PopupKey( int key, bool down )
 
 	if( !down ) return true;
 
-	if( UI::Key::IsEscape( key )) { Close(); return true; }
+	if( UI::Key::IsEscape( key ))
+	{
+		// first the typed text goes, then the list
+		if( m_szFind[0] ) { m_szFind[0] = 0; UpdateShown(); }
+		else Close();
+		return true;
+	}
 	if( UI::Key::IsUpArrow( key )) { m_iHover = Q_max( 0, m_iHover - 1 ); }
-	else if( UI::Key::IsDownArrow( key )) { m_iHover = Q_min( m_Names.Count() - 1, m_iHover + 1 ); }
-	else if( UI::Key::IsEnter( key )) { Choose( m_iHover ); return true; }
+	else if( UI::Key::IsDownArrow( key )) { m_iHover = Q_min( n - 1, m_iHover + 1 ); }
+	else if( UI::Key::IsEnter( key ))
+	{
+		if( m_Shown.IsValidIndex( m_iHover )) Choose( m_Shown[m_iHover] );
+		return true;
+	}
+	else if( bSearch && ( key == K_BACKSPACE || key == K_DEL ))
+	{
+		int len = strlen( m_szFind );
+		if( len ) { m_szFind[len - 1] = 0; UpdateShown(); }
+		return true;
+	}
+	else if( bSearch && (( key >= 'a' && key <= 'z' ) || ( key == ' ' && m_szFind[0] ) || key == '-' || key == '\'' ))
+	{
+		int len = strlen( m_szFind );
+		if( len < (int)sizeof( m_szFind ) - 1 ) { m_szFind[len] = key; m_szFind[len + 1] = 0; UpdateShown(); }
+		return true;
+	}
 	else if( key >= 'a' && key <= 'z' )
 	{
 		// a letter jumps to the next entry starting with it, like Windows lists
-		int n = m_Names.Count();
 		for( int k = 1; k <= n; k++ )
 		{
 			int i = ( m_iHover + k ) % n;
-			if( tolower( (unsigned char)m_Names[i][0] ) == key ) { m_iHover = i; break; }
+			if( tolower( (unsigned char)m_Names[m_Shown[i]][0] ) == key ) { m_iHover = i; break; }
 		}
 	}
 	else return true;
 
+	if( m_iHover < 0 ) return true;
 	if( m_iHover < m_iTop ) m_iTop = m_iHover;
 	if( m_iHover >= m_iTop + rows ) m_iTop = m_iHover - rows + 1;
 	return true;
@@ -1319,16 +1417,29 @@ bool CSteamCombo::PopupKey( int key, bool down )
 void CSteamCombo::DrawPopup()
 {
 	if( !m_bOpen ) return;
-	int rows = Q_min( iVisibleRows, m_Names.Count());
+	DragBar();
+	int rows = Rows(), bar = BarWidth(), y = ListY();
 
 	Box( m_ListPos.x, m_ListPos.y, m_ListSize.w, m_ListSize.h, ControlBG, true );
+	if( bSearch )
+	{
+		int bx = m_ListPos.x + 2, by = m_ListPos.y + 2, bw = m_ListSize.w - 4;
+		Box( bx, by, bw, m_iRowH, WindowBG, false );
+		if( m_szFind[0] ) Text( Font(), bx + S( 4 ), by, bw - S( 8 ), m_iRowH, m_szFind, BrightText );
+		else Text( Font(), bx + S( 8 ), by, bw - S( 12 ), m_iRowH, "Type to search", DimText );
+		if( (int)( uiStatic.realTime / 500 ) & 1 )
+			UI_FillRect( bx + S( 4 ) + ( m_szFind[0] ? TextWide( Font(), m_szFind ) + 1 : 0 ), by + S( 3 ), Q_max( 1, S( 1 )), m_iRowH - S( 6 ), BrightText );
+		if( !m_Shown.Count())
+			Text( Font(), m_ListPos.x + S( 8 ), y, m_ListSize.w - S( 12 ) - bar, m_iRowH, "Nothing found", DimText );
+	}
 	for( int r = 0; r < rows; r++ )
 	{
-		int i = m_iTop + r;
-		if( !m_Names.IsValidIndex( i )) break;
-		int ry = m_ListPos.y + 1 + r * m_iRowH;
-		bool hl = i == m_iHover;
-		if( hl ) UI_FillRect( m_ListPos.x + 1, ry, m_ListSize.w - 2, m_iRowH, SelectionBG );
+		int k = m_iTop + r;
+		if( !m_Shown.IsValidIndex( k ) || !m_Names.IsValidIndex( m_Shown[k] )) break;
+		int i = m_Shown[k];
+		int ry = y + r * m_iRowH;
+		bool hl = k == m_iHover;
+		if( hl ) UI_FillRect( m_ListPos.x + 1, ry, m_ListSize.w - 2 - bar, m_iRowH, SelectionBG );
 		int tx = S( 4 );
 		if( bMulti )
 		{
@@ -1337,14 +1448,14 @@ void CSteamCombo::DrawPopup()
 			if( Marked( m_Values[i] )) Check( bx + S( 1 ), by + S( 1 ), bs - S( 2 ), BrightControl );
 			tx += bs + S( 6 );
 		}
-		Text( Font(), m_ListPos.x + tx, ry, m_ListSize.w - tx - S( 4 ), m_iRowH, m_Names[i], hl ? BrightText : BaseText );
+		Text( Font(), m_ListPos.x + tx, ry, m_ListSize.w - tx - S( 4 ) - bar, m_iRowH, m_Names[i], hl ? BrightText : BaseText );
 	}
-	// scroll hint
-	if( m_Names.Count() > rows )
+	if( bar )
 	{
-		int sh = m_ListSize.h * rows / m_Names.Count();
-		int sy = m_ListPos.y + ( m_ListSize.h - sh ) * m_iTop / Q_max( 1, m_Names.Count() - rows );
-		UI_FillRect( m_ListPos.x + m_ListSize.w - S( 5 ), sy, S( 4 ), sh, BorderBright );
+		int bx = m_ListPos.x + m_ListSize.w - bar - 1, ty, th;
+		UI_FillRect( bx, y, bar, rows * m_iRowH, WindowBG );
+		BarThumb( ty, th );
+		Box( bx, ty, bar, th, ControlBG, true );
 	}
 }
 
@@ -1538,7 +1649,9 @@ bool CSteamList::KeyDown( int key )
 	{
 		if( UI_CursorInRect( upArrow, arrow )) { ScrollTo( iTopItem - 1 ); return true; }
 		if( UI_CursorInRect( downArrow, arrow )) { ScrollTo( iTopItem + 1 ); return true; }
-		if( UI_CursorInRect( sbarPos, sbarSize ))
+		// (a little beside it counts too: a near miss picked the row there, or dragged the rows the other way)
+		int miss = m_pModel && m_pModel->GetRows() > iNumRows ? S( 6 ) : 0;
+		if( UI_CursorInRect( sbarPos.x - miss, sbarPos.y, sbarSize.w + miss, sbarSize.h ))
 		{
 			int ty, th;
 			ThumbRect( ty, th );

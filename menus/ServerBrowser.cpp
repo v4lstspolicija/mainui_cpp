@@ -4156,6 +4156,7 @@ void CMenuServerBrowser::_Init( void )
 	// which ones: the player's choice (saved); the ticked ones are at the top of the list
 	EngFuncs::CvarRegister( "ui_sb_hidecountries", "RU RO BY", FCVAR_ARCHIVE );
 	hideCountryList.bMulti = true;
+	hideCountryList.bSearch = filterCountryList.bSearch = true;
 	hideCountryList.SetMarks( EngFuncs::GetCvarString( "ui_sb_hidecountries" ));
 	if( !hideCountryList.Count())
 		for( int pass = 0; pass < 2; pass++ )

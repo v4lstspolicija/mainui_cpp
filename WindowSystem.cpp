@@ -17,6 +17,7 @@ GNU General Public License for more details.
 #include "WindowSystem.h"
 #include "BaseWindow.h"
 #include "con_nprint.h"
+#include "SteamUI.h"
 
 void CWindowStack::VidInit( bool calledOnce )
 {
@@ -392,7 +393,9 @@ void CWindowStack::KeyUpEvent( int key )
 
 void CWindowStack::KeyDownEvent( int key )
 {
-	if( UI::Key::IsMouse( key ))
+	// an open list / right-click menu gets every click, also where it hangs over its dialog's edge:
+	// there the click went to what is behind it (the list's scrollbar couldn't be used at all)
+	if( UI::Key::IsMouse( key ) && !( g_pSteamPopup && Current( )))
 	{
 		bool isRoot;
 		CMenuBaseWindow *w = WindowAt( uiStatic.cursorX, uiStatic.cursorY, &isRoot );

@@ -319,6 +319,20 @@ private:
 	Point m_ListPos;
 	Size m_ListSize;
 	int m_iRowH;
+	// the list's scrollbar (when it has more than iVisibleRows)
+	int BarWidth() const;
+	void BarThumb( int &ty, int &th ) const;
+	void DragBar( void );
+	bool m_bBarDrag;
+	int m_iBarGrab;
+	// the entries shown: all, or those with the typed text. m_iTop and m_iHover count in this list
+	CUtlVector<int> m_Shown;
+	char m_szFind[32];
+	int ListY() const { return m_ListPos.y + 1 + ( bSearch ? m_iRowH + 4 : 0 ); } // under the search box
+	int Rows() const { return Q_min( iVisibleRows, m_Names.Count()); }
+	void UpdateShown( void );
+public:
+	bool bSearch; // long lists: type to find an entry (its text, or its exact value: "LV")
 };
 
 // Property sheet tab strip. Pages are separate holders added to the same window.

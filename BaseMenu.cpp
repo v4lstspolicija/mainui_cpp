@@ -664,6 +664,12 @@ void UI_LoadDeferredData( void )
 	}
 }
 
+#ifdef UI_SCRIPT
+static void UI_ScriptFrame( void );
+#else
+#define UI_ScriptFrame()
+#endif
+
 /*
 =================
 UI_UpdateMenu
@@ -674,6 +680,7 @@ void UI_UpdateMenu( float flTime )
 {
 	if( !uiStatic.initialized )
 		return;
+	UI_ScriptFrame();
 	UI_HistoryFrame();
 	void UI_ContentLockFrame( void ); UI_ContentLockFrame(); // SteamOptions.cpp
 
@@ -761,6 +768,57 @@ void UI_UpdateMenu( float flTime )
 	uiStatic.menu.Update();
 }
 
+#ifdef UI_SCRIPT
+// Test builds only (cmake -DCMAKE_CXX_FLAGS=-DUI_SCRIPT): plays the file named in the environment
+// variable UI_SCRIPT. One line each, "seconds" counts from the line before:
+//   <seconds> move x y | down key | up key | cmd console command
+static bool s_bScriptMove;
+static FILE *s_pScript;
+static bool UI_ScriptOn( void ) { return s_pScript != NULL; }
+void UI_MouseMove( int x, int y );
+void UI_KeyEvent( int key, int down );
+static void UI_ScriptFrame( void )
+{
+	static bool tried, have;
+	static double at;
+	static char rest[256];
+	static int cx, cy;
+	double now = EngFuncs::DoubleTime();
+	if( !tried )
+	{
+		tried = true;
+		if( getenv( "UI_SCRIPT" )) s_pScript = fopen( getenv( "UI_SCRIPT" ), "r" );
+		at = now;
+	}
+	if( !s_pScript ) return;
+	for( ;; )
+	{
+		if( !have )
+		{
+			char line[300];
+			if( !fgets( line, sizeof( line ), s_pScript )) break; // done: the pointer stays where it is
+			double wait = 0; rest[0] = 0;
+			if( sscanf( line, "%lf %255[^\n]", &wait, rest ) < 2 ) continue;
+			at += wait; have = true;
+		}
+		if( now < at ) break;
+		have = false;
+		int a, b;
+		if( sscanf( rest, "move %d %d", &a, &b ) == 2 ) { cx = a; cy = b; }
+		s_bScriptMove = true; UI_MouseMove( cx, cy ); s_bScriptMove = false;
+		if( sscanf( rest, "down %d", &a ) == 1 ) UI_KeyEvent( a, 1 );
+		else if( sscanf( rest, "up %d", &a ) == 1 ) UI_KeyEvent( a, 0 );
+		else if( !strncmp( rest, "cmd ", 4 )) EngFuncs::ClientCmdF( false, "%s\n", rest + 4 );
+		at = now > at + 1 ? now : at;
+		if( strncmp( rest, "move", 4 )) break; // keys: one a frame, like a person
+	}
+	s_bScriptMove = true; UI_MouseMove( cx, cy ); s_bScriptMove = false;
+}
+#else
+#define UI_ScriptOn() false
+#define s_bScriptMove true
+#endif
+
 /*
 =================
 UI_KeyEvent
@@ -820,6 +878,7 @@ UI_MouseMove
 */
 void UI_MouseMove( int x, int y )
 {
+	if( UI_ScriptOn() && !s_bScriptMove ) return;
 	bool clientActive, menuActive;
 
 	if( !uiStatic.initialized )
