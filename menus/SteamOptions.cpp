@@ -25,6 +25,7 @@ static const int PAGE_Y = 58;
 static const int CUSTOM_EXTRA_W = 226;
 static const int CUSTOM_EXTRA_H = 70;
 static const int CUSTOM_TAB = 7;
+static const int GAME_TAB = 8; // weapon, kill feed, radar, own crosshair: the same big window
 
 // spray colors of the GoldSrc GameUI (OptionsSubMultiplayer)
 static const struct { const char *name; int r, g, b; } s_LogoColors[] =
@@ -235,6 +236,44 @@ public:
 	}
 	int r, g, b, sizeIdx;
 	bool translucent;
+};
+
+// the Game tab's own crosshair (client xhair_*), drawn like the game draws it (sizes for a 480 high
+// picture, here 2.25x: a 1080 screen)
+class COwnCrosshairPreview : public CMenuBaseItem
+{
+public:
+	COwnCrosshairPreview() { iFlags |= QMF_INACTIVE; r = 50; g = 250; b = 50; a = 255; size = 4; gap = 0; thick = 0; dot = tshape = pad = on = false; }
+	void Draw() override
+	{
+		SceneBackground( m_scPos.x, m_scPos.y, m_scSize.w, m_scSize.h );
+		if( !on ) return;
+		int cx = m_scPos.x + m_scSize.w / 2, cy = m_scPos.y + m_scSize.h / 2;
+		float k = S( 100 ) / 100.0f * 2.25f;
+		int gp = (int)rintf(( 4 + gap ) * k ), len = (int)rintf( size * k ), t = Q_max( 1, (int)rintf( thick * k ));
+		int l = cx - gp - t / 2, rt = l + 2 * gp + t, tp = cy - gp - t / 2, bt = tp + 2 * gp + t;
+		int x0 = cx - t / 2, y0 = cy - t / 2;
+		if( dot ) Part( x0, y0, t, t );
+		if( !tshape ) Part( x0, tp - len, t, len );
+		Part( x0, bt, t, len );
+		Part( l - len, y0, len, t );
+		Part( rt, y0, len, t );
+	}
+	int r, g, b, a;
+	float size, gap, thick;
+	bool dot, tshape, pad, on;
+private:
+	void Part( int x, int y, int w, int h )
+	{
+		if( w <= 0 || h <= 0 ) return;
+		if( pad )
+		{
+			unsigned int c = PackRGBA( 0, 0, 0, a );
+			UI_FillRect( x - 1, y - 1, w + 2, 1, c ); UI_FillRect( x - 1, y + h, w + 2, 1, c );
+			UI_FillRect( x - 1, y, 1, h, c ); UI_FillRect( x + w, y, 1, h, c );
+		}
+		UI_FillRect( x, y, w, h, PackRGBA( r, g, b, a ));
+	}
 };
 
 // spray preview
@@ -640,7 +679,7 @@ private:
 	CUtlVector<CMenuEditable *> m_Editables;
 
 	CSteamTabs tabs;
-	CSteamPage pMulti, pKeys, pMouse, pAudio, pVideo, pVoice, pLock, pAdv;
+	CSteamPage pMulti, pKeys, pMouse, pAudio, pVideo, pVoice, pLock, pAdv, pGame;
 	// lock (Windows' OptionsSubAdvanced: content lock, addons, original models, detail textures)
 	CSteamLabel lLockHead, lLockText, lLockPw, lLockStatus, lContentHead, lContentNote;
 	CSteamEntry lockPw;
@@ -731,6 +770,17 @@ private:
 	CSteamMessageBox listInfoBox;
 	CSteamCombo listSrc; // ui_serverlist_src
 
+	// game: how the weapon is held, kill feed, radar, own crosshair
+	CSteamLabel lWeapon, lVmFov, lVmX, lVmY, lVmZ, lBob, lFeed, lFeedLines, lRadar, lRadarZoom, lXhair, lXSize, lXGap, lXThick, lXNote;
+	CSteamSlider vmFov, vmX, vmY, vmZ, xSize, xGap, xThick;
+	CSteamCombo bobStyle, feedLines, radarZoom;
+	CSteamCheck feedInfo, feedOwn, radarNames, radarDeaths, xOn, xDot, xT, xPad, xDynamic;
+	COwnCrosshairPreview xPreview;
+	CSteamButton btnGameReset;
+	void InitGamePage();
+	void UpdateOwnCrosshair();
+	void ResetGamePage();
+
 	CUtlVector<char *> m_LogoFiles;
 	int m_iOrigMode, m_iOrigFullscreen;
 	char m_szOrigRenderer[64];
@@ -766,9 +816,9 @@ void CSteamOptions::_Init()
 			s_pThis->tabs.Select( atoi( EngFuncs::CmdArgv( 1 )));
 	});
 
-	CSteamPage *pages[] = { &pMulti, &pKeys, &pMouse, &pAudio, &pVideo, &pVoice, &pLock, &pAdv };
-	const char *names[] = { "GameUI_Multiplayer", "GameUI_Keyboard", "GameUI_Mouse", "GameUI_Audio", "GameUI_Video", "GameUI_Voice", "Lock", "Custom" };
-	for( int i = 0; i < 8; i++ )
+	CSteamPage *pages[] = { &pMulti, &pKeys, &pMouse, &pAudio, &pVideo, &pVoice, &pLock, &pAdv, &pGame };
+	const char *names[] = { "GameUI_Multiplayer", "GameUI_Keyboard", "GameUI_Mouse", "GameUI_Audio", "GameUI_Video", "GameUI_Voice", "Lock", "Custom", "Game" };
+	for( int i = 0; i < 9; i++ )
 	{
 		pages[i]->SetRect( PAGE_X, PAGE_Y, OPT_W - PAGE_X * 2, OPT_H - PAGE_Y - 46 );
 		AddItem( *pages[i] );
@@ -1269,6 +1319,8 @@ void CSteamOptions::_Init()
 	macArt.SetPicture( "resource/mac.png" );
 	Place( pAdv, macArt, 512 - PAGE_X, 14, 208, 208 );
 
+	InitGamePage();
+
 	// ---- buttons
 	btnOK.szName = L( "GameUI_OK" );
 	btnCancel.szName = L( "GameUI_Cancel" );
@@ -1285,14 +1337,154 @@ void CSteamOptions::_Init()
 	AddItem( btnApply );
 }
 
+// what NextClient-style clients let a player set up, all off / as the original until changed. The
+// sliders work at once: with a game running behind the menu the weapon moves while dragging
+void CSteamOptions::InitGamePage()
+{
+	LabelAt( pGame, lWeapon, "Weapon in your hands", 30, 8, 300, 22 );
+	lWeapon.color = BrightText;
+	struct { CSteamLabel &l; const char *text; CSteamSlider &s; const char *cvar; float mn, mx, snap; int ticks; } sl[] =
+	{
+		{ lVmFov, "Near / far", vmFov, "viewmodel_fov", 70, 110, 2, 5 },
+		{ lVmX, "Left / right", vmX, "viewmodel_offset_x", -5, 5, 0.5f, 11 },
+		{ lVmY, "Back / forward", vmY, "viewmodel_offset_y", -5, 5, 0.5f, 11 },
+		{ lVmZ, "Down / up", vmZ, "viewmodel_offset_z", -5, 5, 0.5f, 11 },
+	};
+	int y = 32;
+	for( auto &e : sl )
+	{
+		LabelAt( pGame, e.l, e.text, 40, y, 110, 24 );
+		e.s.Setup( e.mn, e.mx, e.ticks );
+		e.s.flSnap = e.snap;
+		e.s.LinkCvar( e.cvar );
+		Track( e.s );
+		Place( pGame, e.s, 150, y, 220, 30 );
+		y += 32;
+	}
+	LabelAt( pGame, lBob, "While walking", 40, y, 110, 24 );
+	bobStyle.AddItem( "Swings (original)", "0" );
+	bobStyle.AddItem( "Side to side", "2" );
+	bobStyle.AddItem( "Steady", "1" );
+	bobStyle.LinkCvar( "cl_bobstyle" );
+	Track( bobStyle );
+	Place( pGame, bobStyle, 156, y, 208, 24 );
+
+	LabelAt( pGame, lFeed, "Kill messages", 30, 200, 300, 22 );
+	lFeed.color = BrightText;
+	LabelAt( pGame, lFeedLines, "Lines at most", 40, 224, 110, 24 );
+	feedLines.AddItem( "4 (original)", "4" );
+	feedLines.AddItem( "6", "6" );
+	feedLines.AddItem( "8", "8" );
+	feedLines.AddItem( "10", "10" );
+	feedLines.LinkCvar( "hud_deathnotice_max" );
+	Track( feedLines );
+	Place( pGame, feedLines, 156, 224, 208, 24 );
+	feedOwn.szName = "Dark bar behind your own kills and deaths";
+	feedOwn.LinkCvar( "hud_deathnotice_own" );
+	Track( feedOwn );
+	Place( pGame, feedOwn, 40, 250, 340, 24 );
+	feedInfo.szName = "Who helped, and how (servers that send it)";
+	feedInfo.LinkCvar( "hud_deathnotice_info" );
+	Track( feedInfo );
+	Place( pGame, feedInfo, 40, 272, 340, 24 );
+
+	LabelAt( pGame, lRadar, "Radar", 30, 306, 300, 22 );
+	lRadar.color = BrightText;
+	LabelAt( pGame, lRadarZoom, "Zoom", 40, 330, 110, 24 );
+	radarZoom.AddItem( "Original", "1" );
+	radarZoom.AddItem( "Closer (1.5x)", "1.5" );
+	radarZoom.AddItem( "Closest (2x)", "2" );
+	radarZoom.AddItem( "Wider (0.75x)", "0.75" );
+	radarZoom.LinkCvar( "cl_radar_zoom" );
+	Track( radarZoom );
+	Place( pGame, radarZoom, 156, 330, 208, 24 );
+	radarNames.szName = "Teammates' names";
+	radarNames.LinkCvar( "cl_radar_names" );
+	Track( radarNames );
+	Place( pGame, radarNames, 40, 356, 160, 24 );
+	radarDeaths.szName = "X where they fell";
+	radarDeaths.LinkCvar( "cl_radar_deaths" );
+	Track( radarDeaths );
+	Place( pGame, radarDeaths, 210, 356, 170, 24 );
+
+	// right column: the own crosshair
+	LabelAt( pGame, lXhair, "Your own crosshair", 410, 8, 300, 22 );
+	lXhair.color = BrightText;
+	struct { CSteamCheck &c; const char *text, *cvar; int x, y; } ck[] =
+	{
+		{ xOn, "Use it instead of the original one", "xhair_enable", 420, 32 },
+		{ xDot, "Dot in the middle", "xhair_dot", 420, 262 },
+		{ xT, "No top line (T)", "xhair_t", 570, 262 },
+		{ xPad, "Dark edges", "xhair_pad", 420, 284 },
+		{ xDynamic, "Opens when firing", "xhair_dynamic_scale", 570, 284 },
+	};
+	for( auto &e : ck )
+	{
+		e.c.szName = e.text;
+		e.c.LinkCvar( e.cvar );
+		e.c.onChanged = VoidCb( &CSteamOptions::UpdateOwnCrosshair );
+		Track( e.c );
+		Place( pGame, e.c, e.x, e.y, e.x == 420 ? ( &e.c == &xOn ? 300 : 146 ) : 160, 24 );
+	}
+	Place( pGame, xPreview, 420, 62, 290, 96 );
+	struct { CSteamLabel &l; const char *text; CSteamSlider &s; const char *cvar; float mn, mx; } xs[] =
+	{
+		{ lXSize, "Length", xSize, "xhair_size", 1, 12 },
+		{ lXGap, "Gap", xGap, "xhair_gap", -4, 8 },
+		{ lXThick, "Thickness", xThick, "xhair_thick", 0, 4 },
+	};
+	y = 166;
+	for( auto &e : xs )
+	{
+		LabelAt( pGame, e.l, e.text, 420, y, 80, 24 );
+		e.s.Setup( e.mn, e.mx, (int)( e.mx - e.mn ) + 1 );
+		e.s.flSnap = 0.5f;
+		e.s.LinkCvar( e.cvar );
+		e.s.onChanged = VoidCb( &CSteamOptions::UpdateOwnCrosshair );
+		Track( e.s );
+		Place( pGame, e.s, 500, y, 210, 30 );
+		y += 32;
+	}
+	LabelAt( pGame, lXNote, "Its color is the crosshair color of the Multiplayer tab.", 420, 310, 290, 24, true );
+	lXNote.bSmall = true;
+	lXNote.color = DimText;
+
+	btnGameReset.szName = "All as original";
+	btnGameReset.onReleased = VoidCb( &CSteamOptions::ResetGamePage );
+	Place( pGame, btnGameReset, 590, 356, 120, 24 );
+}
+
+void CSteamOptions::UpdateOwnCrosshair()
+{
+	sscanf( crossColor.GetValue(), "%d %d %d", &xPreview.r, &xPreview.g, &xPreview.b );
+	xPreview.a = crossTrans.bChecked ? 160 : 255;
+	xPreview.on = xOn.bChecked;
+	xPreview.size = xSize.flValue; xPreview.gap = xGap.flValue; xPreview.thick = xThick.flValue;
+	xPreview.dot = xDot.bChecked; xPreview.tshape = xT.bChecked; xPreview.pad = xPad.bChecked;
+}
+
+// the tab's items only; like any other change it is kept with OK / Apply and undone with Cancel
+void CSteamOptions::ResetGamePage()
+{
+	struct { CSteamSlider &s; float v; } sl[] = { { vmFov, 90 }, { vmX, 0 }, { vmY, 0 }, { vmZ, 0 }, { xSize, 4 }, { xGap, 0 }, { xThick, 0 } };
+	for( auto &e : sl ) { e.s.flValue = e.v; e.s.SetCvarValue( e.v ); }
+	CSteamCheck *ck[] = { &feedInfo, &feedOwn, &radarNames, &radarDeaths, &xOn, &xDot, &xT, &xPad, &xDynamic };
+	for( CSteamCheck *c : ck ) { c->bChecked = false; c->SetCvarValue( 0.0f ); }
+	bobStyle.SelectValue( "0" ); bobStyle.SetCvarString( "0" );
+	feedLines.SelectValue( "4" ); feedLines.SetCvarString( "4" );
+	radarZoom.SelectValue( "1" ); radarZoom.SetCvarString( "1" );
+	UpdateOwnCrosshair();
+}
+
 void CSteamOptions::FitToTab()
 {
-	bool custom = tabs.Selected() == CUSTOM_TAB;
+	bool custom = tabs.Selected() == CUSTOM_TAB || tabs.Selected() == GAME_TAB;
+	if( tabs.Selected() == GAME_TAB ) UpdateOwnCrosshair(); // the color may have changed on Multiplayer
 	int w = OPT_W + ( custom ? CUSTOM_EXTRA_W : 0 ), h = OPT_H + ( custom ? CUSTOM_EXTRA_H : 0 );
 	if( w == m_iW && h == m_iH ) return;
 	m_iW = w; m_iH = h;
 	tabs.SetRect( 8, 32, w - 16, h - 32 - 44 );
-	CSteamPage *pages[] = { &pMulti, &pKeys, &pMouse, &pAudio, &pVideo, &pVoice, &pLock, &pAdv };
+	CSteamPage *pages[] = { &pMulti, &pKeys, &pMouse, &pAudio, &pVideo, &pVoice, &pLock, &pAdv, &pGame };
 	for( CSteamPage *pg : pages ) pg->SetRect( PAGE_X, PAGE_Y, w - PAGE_X * 2, h - PAGE_Y - 46 );
 	btnOK.SetRect( w - 3 * 80 - 4, h - 36, 72, 24 );
 	btnCancel.SetRect( w - 2 * 80 - 4, h - 36, 72, 24 );
@@ -1582,6 +1774,16 @@ void CSteamOptions::Apply()
 	hiModels.bChecked = hd; originalModels.bChecked = !hd;
 	if( hd != hdOld )
 		EngFuncs::ClientCmd( false, "host_writeconfig\n" ); // vfs.cfg now: it applies at the next start
+
+	// the own crosshair has its color in one setting with the see-through part ("r g b a")
+	if( xOn.bChecked )
+	{
+		int r = 50, g = 250, b = 50;
+		char v[32];
+		sscanf( crossColor.GetValue(), "%d %d %d", &r, &g, &b );
+		snprintf( v, sizeof( v ), "%d %d %d %d", r, g, b, crossTrans.bChecked ? 160 : 255 );
+		EngFuncs::CvarSetString( "xhair_color", v );
+	}
 
 	EngFuncs::CvarSetString( "cl_ticket_generator", EngFuncs::GetCvarFloat( "ui_steam_login" ) ? "steam" : "revemu2013" );
 

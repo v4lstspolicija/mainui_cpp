@@ -910,6 +910,7 @@ CSteamSlider::CSteamSlider()
 	flMax = 1.0f;
 	flValue = 0.0f;
 	iTicks = 11;
+	flSnap = 0.0f;
 	m_bDragging = false;
 	szMinLabel = szMaxLabel = NULL;
 	bUpdateImmediately = true;
@@ -927,6 +928,7 @@ void CSteamSlider::SetFromCursor()
 	float frac = (float)( uiStatic.cursorX - x0 ) / (float)Q_max( 1, x1 - x0 );
 	frac = bound( 0.0f, frac, 1.0f );
 	float v = flMin + frac * ( flMax - flMin );
+	if( flSnap > 0.0f ) v = bound( flMin, (float)floor( v / flSnap + 0.5f ) * flSnap, flMax );
 	if( v != flValue )
 	{
 		flValue = v;

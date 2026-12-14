@@ -241,6 +241,7 @@ public:
 	void Setup( float mn, float mx, int ticks = 11 ) { flMin = mn; flMax = mx; iTicks = ticks; }
 	float flMin, flMax, flValue;
 	int iTicks;
+	float flSnap; // > 0: dragging lands on multiples of it (the "as original" value is easy to hit)
 	const char *szMinLabel, *szMaxLabel;
 private:
 	bool m_bDragging;
