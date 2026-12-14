@@ -1257,7 +1257,7 @@ void CSteamOptions::_Init()
 		"Needs a free Steam Web API key - click \"Get a key\", sign in with Steam, type any name "
 		"(for example localhost), agree, and paste the key here.\n\n"
 		"While you browse, the game also probes servers and hides any that still look fake. The "
-		"ticks below the list can also hide bot servers and Russian or Romanian servers.\n\n"
+		"ticks below the list can also hide bot servers and the countries you choose.\n\n"
 		"If a download fails - our server and the GitHub mirror both unreachable, or no internet "
 		"- the game keeps the last list it had, so the Internet tab is never empty. A brand-new "
 		"install that has no list yet uses a built-in list that ships with the game. Servers that "
@@ -1371,12 +1371,18 @@ void CSteamOptions::Show()
 	btnTestMic.szName = EngFuncs::GetCvarFloat( "voice_test" ) ? L( "GameUI_StopTestMicrophone" ) : L( "GameUI_TestMicrophone" );
 }
 
+// the list from biggest to smallest. (The engine's order is the screen's own size, its other modes,
+// then the classic ones; its numbers are saved in vid_mode, so only the menu's list is sorted)
+struct resitem_t { int w, h; char text[64], idx[16]; };
+static int CmpRes( const resitem_t *a, const resitem_t *b ) { return a->w != b->w ? b->w - a->w : b->h - a->h; }
+
 void CSteamOptions::FillResolutions()
 {
 	const char *want = aspect.GetValue();
 	char cur[64];
 	snprintf( cur, sizeof( cur ), "%d", m_iOrigMode );
 	resolution.Clear();
+	CUtlVector<resitem_t> list;
 	for( int i = 0; ; i++ )
 	{
 		const char *mode = EngFuncs::GetModeString( i );
@@ -1390,11 +1396,15 @@ void CSteamOptions::FillResolutions()
 			const char *shape = ar < 1.4f ? "4:3" : ar >= 1.7f ? "16:9" : "16:10";
 			if( strcmp( want, shape )) continue;
 		}
-		char idx[16], text[64];
-		snprintf( idx, sizeof( idx ), "%d", i );
-		snprintf( text, sizeof( text ), "%d x %d", w, h );
-		resolution.AddItem( text, idx );
+		resitem_t it;
+		it.w = w; it.h = h;
+		snprintf( it.idx, sizeof( it.idx ), "%d", i );
+		snprintf( it.text, sizeof( it.text ), "%d x %d", w, h );
+		list.AddToTail( it );
 	}
+	list.Sort( CmpRes );
+	FOR_EACH_VEC( list, i )
+		resolution.AddItem( list[i].text, list[i].idx );
 	// this screen has no size of that shape (a MacBook has no 4:3 or 16:9 ones): say so, Apply changes nothing
 	if( !resolution.Count())
 	{
@@ -1426,14 +1436,20 @@ void CSteamOptions::FillResolutions()
 	const char *cshape = car < 1.4f ? "4:3" : car >= 1.7f ? "16:9" : "16:10";
 	if( !haveCur && cw > 0 && ch > 0 && !strcmp( want, cshape ))
 	{
-		char text[64];
-		snprintf( text, sizeof( text ), "%d x %d (now)", cw, ch );
-		resolution.AddItem( text, "-1" );
+		resitem_t it;
+		it.w = cw; it.h = ch;
+		Q_strncpy( it.idx, "-1", sizeof( it.idx ));
+		snprintf( it.text, sizeof( it.text ), "%d x %d (now)", cw, ch );
+		list.AddToTail( it );
+		list.Sort( CmpRes );
+		resolution.Clear();
+		FOR_EACH_VEC( list, i )
+			resolution.AddItem( list[i].text, list[i].idx );
 		resolution.SelectValue( "-1" );
 		return;
 	}
 	if( !resolution.SelectValue( cur ) && resolution.Count())
-		resolution.Select( resolution.Count() - 1 );
+		resolution.Select( 0 );
 }
 
 void CSteamOptions::UpdateSensText()

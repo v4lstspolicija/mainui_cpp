@@ -49,6 +49,7 @@ int FontTall();
 int SmallTall();
 void VidInitFonts();
 
+int WheelRows( void ); // rows per wheel event: 3 for a mouse notch, 1 for a trackpad step
 int S( int v ); // scale a 1024x768-space length to screen pixels
 
 // zoom of one window: uiStatic.scaleX/Y times zoom until the end of the scope
@@ -287,7 +288,14 @@ public:
 	int GetSelected() const { return m_iSel; }
 	const char *GetValue() const { return m_Values.IsValidIndex( m_iSel ) ? m_Values[m_iSel] : ""; }
 	const char *GetValue( int i ) const { return m_Values.IsValidIndex( i ) ? m_Values[i] : ""; }
-	const char *GetText() const { return m_Names.IsValidIndex( m_iSel ) ? m_Names[m_iSel] : ""; }
+	const char *GetText() const { return bMulti ? m_szMarkText : m_Names.IsValidIndex( m_iSel ) ? m_Names[m_iSel] : ""; }
+	// many choices at once: a check box in front of each, the list stays open; values are two-letter
+	// codes, the ticked ones are kept as "RU RO BY"
+	bool bMulti;
+	const char *Marks() const { return m_szMarks; }
+	void SetMarks( const char *marks );
+	bool Marked( const char *value ) const;
+	void Choose( int i ); // a click / Enter on entry i
 	void Select( int i, bool event = false );
 	bool SelectValue( const char *value, bool event = false );
 	bool SelectValueFloat( float value, bool event = false );
@@ -303,6 +311,7 @@ private:
 	void Close();
 	CUtlVector<char*> m_Names;
 	CUtlVector<char*> m_Values;
+	char m_szMarks[800], m_szMarkText[1200];
 	int m_iSel;
 	int m_iHover;
 	int m_iTop;
@@ -365,6 +374,9 @@ public:
 	bool bCleanCells; // "8\25" -> "8 / 25", "46 ms" -> "46"
 	bool bUserMoved;  // set on the user's clicks, keys, wheel and thumb drags; the owner clears it
 	bool bPicked;     // the user picked a row (click / keys): only then a row is shown selected
+	int iDescFirst;   // this model column starts descending on its first click (-1 none)
+	// a second sort (Shift+click on a header), if the model has it; -1: none
+	bool SetSecondSort( int column, bool ascend = true );
 	int iClickCol;    // the column of the last row click (display column, -1 none)
 	bool CellAtCursor( int &row, int &col ); // the row / column under the mouse (false: not on a row)
 	CEventCallback onRowClick; // a left click released on a row (after it is selected)
@@ -375,8 +387,11 @@ private:
 	// VGUI scrolling: wheel scrolls the view, the thumb follows the mouse
 	void ScrollTo( int top );
 	void ThumbRect( int &ty, int &th );
+	void UpdateDrag( void ); // every frame: the pointer may be outside the list
 	bool m_bThumbDrag;
 	int m_iThumbGrab;
+	int m_iSecondCol;
+	bool m_bSecondAscend;
 	// drag anywhere in the rows to scroll (touchpad / no mouse): armed on press, becomes a real
 	// drag only past a small threshold so a tap still selects the row
 	bool m_bBodyArmed, m_bBodyDragged;

@@ -1094,7 +1094,52 @@ CSteamCombo::CSteamCombo()
 	m_bOpen = false;
 	iVisibleRows = 10;
 	m_iRowH = 18;
+	bMulti = false;
+	m_szMarks[0] = m_szMarkText[0] = 0;
 	bUpdateImmediately = false;
+}
+
+void CSteamCombo::SetMarks( const char *marks )
+{
+	// only whole two-letter codes, each once; the field shows "RU, RO, BY"
+	m_szMarks[0] = m_szMarkText[0] = 0;
+	for( const char *p = marks; *p; )
+	{
+		while( *p && !isalpha( (unsigned char)*p )) p++;
+		char code[3] = { 0, 0, 0 };
+		int n = 0;
+		for( ; isalpha( (unsigned char)*p ); p++, n++ )
+			if( n < 2 ) code[n] = toupper( (unsigned char)*p );
+		if( n != 2 || Marked( code ) || strlen( m_szMarks ) + 4 > sizeof( m_szMarks )) continue;
+		if( m_szMarks[0] ) { V_strncat( m_szMarks, " ", sizeof( m_szMarks )); V_strncat( m_szMarkText, ", ", sizeof( m_szMarkText )); }
+		V_strncat( m_szMarks, code, sizeof( m_szMarks ));
+		V_strncat( m_szMarkText, code, sizeof( m_szMarkText ));
+	}
+	if( !m_szMarks[0] ) Q_strncpy( m_szMarkText, "none", sizeof( m_szMarkText ));
+}
+
+bool CSteamCombo::Marked( const char *value ) const
+{
+	for( const char *p = m_szMarks; *p; p += p[2] ? 3 : 2 )
+		if( p[0] == value[0] && p[1] == value[1] ) return true;
+	return false;
+}
+
+void CSteamCombo::Choose( int i )
+{
+	if( !bMulti ) { Select( i, true ); Close(); return; }
+	if( !m_Values.IsValidIndex( i )) return;
+	const char *v = m_Values[i];
+	char marks[804];
+	if( Marked( v ))
+	{
+		marks[0] = 0;
+		for( const char *p = m_szMarks; *p; p += p[2] ? 3 : 2 )
+			if( p[0] != v[0] || p[1] != v[1] ) { char c[4] = { p[0], p[1], ' ', 0 }; V_strncat( marks, c, sizeof( marks )); }
+	}
+	else snprintf( marks, sizeof( marks ), "%s %s", m_szMarks, v );
+	SetMarks( marks );
+	_Event( QM_CHANGED );
 }
 
 CSteamCombo::~CSteamCombo()
@@ -1173,7 +1218,7 @@ void CSteamCombo::Open()
 	int rows = Q_min( iVisibleRows, m_Names.Count());
 	// as wide as the longest choice (the field itself shows "..." when it's narrower)
 	int lw = m_scSize.w;
-	FOR_EACH_VEC( m_Names, i ) lw = Q_max( lw, TextWide( Font(), m_Names[i] ) + S( 16 ));
+	FOR_EACH_VEC( m_Names, i ) lw = Q_max( lw, TextWide( Font(), m_Names[i] ) + S( bMulti ? 36 : 16 ));
 	lw = Q_min( lw, ScreenWidth - 4 );
 	m_ListSize = Size( lw, rows * m_iRowH + 2 );
 	m_ListPos = Point( Q_min( m_scPos.x, ScreenWidth - lw - 2 ), m_scPos.y + m_scSize.h );
@@ -1227,7 +1272,7 @@ bool CSteamCombo::PopupKey( int key, bool down )
 	{
 		if( down )
 		{
-			m_iTop += ( key == K_MWHEELUP ) ? -1 : 1;
+			m_iTop += ( key == K_MWHEELUP ? -1 : 1 ) * WheelRows();
 			m_iTop = bound( 0, m_iTop, m_Names.Count() - rows );
 		}
 		return true;
@@ -1239,8 +1284,7 @@ bool CSteamCombo::PopupKey( int key, bool down )
 		if( UI_CursorInRect( m_ListPos, m_ListSize ))
 		{
 			int i = m_iTop + ( uiStatic.cursorY - m_ListPos.y - 1 ) / m_iRowH;
-			Select( i, true );
-			Close();
+			Choose( i );
 			PlayLocalSound( uiStatic.sounds[SND_LAUNCH] );
 			return true;
 		}
@@ -1254,7 +1298,7 @@ bool CSteamCombo::PopupKey( int key, bool down )
 	if( UI::Key::IsEscape( key )) { Close(); return true; }
 	if( UI::Key::IsUpArrow( key )) { m_iHover = Q_max( 0, m_iHover - 1 ); }
 	else if( UI::Key::IsDownArrow( key )) { m_iHover = Q_min( m_Names.Count() - 1, m_iHover + 1 ); }
-	else if( UI::Key::IsEnter( key )) { Select( m_iHover, true ); Close(); return true; }
+	else if( UI::Key::IsEnter( key )) { Choose( m_iHover ); return true; }
 	else if( key >= 'a' && key <= 'z' )
 	{
 		// a letter jumps to the next entry starting with it, like Windows lists
@@ -1285,7 +1329,15 @@ void CSteamCombo::DrawPopup()
 		int ry = m_ListPos.y + 1 + r * m_iRowH;
 		bool hl = i == m_iHover;
 		if( hl ) UI_FillRect( m_ListPos.x + 1, ry, m_ListSize.w - 2, m_iRowH, SelectionBG );
-		Text( Font(), m_ListPos.x + S( 4 ), ry, m_ListSize.w - S( 8 ), m_iRowH, m_Names[i], hl ? BrightText : BaseText );
+		int tx = S( 4 );
+		if( bMulti )
+		{
+			int bs = S( 12 ), bx = m_ListPos.x + S( 4 ), by = ry + ( m_iRowH - bs ) / 2;
+			Box( bx, by, bs, bs, WindowBG, false );
+			if( Marked( m_Values[i] )) Check( bx + S( 1 ), by + S( 1 ), bs - S( 2 ), BrightControl );
+			tx += bs + S( 6 );
+		}
+		Text( Font(), m_ListPos.x + tx, ry, m_ListSize.w - tx - S( 4 ), m_iRowH, m_Names[i], hl ? BrightText : BaseText );
 	}
 	// scroll hint
 	if( m_Names.Count() > rows )
@@ -1303,10 +1355,12 @@ void CSteamCombo::Draw()
 	int bw = h; // arrow button is square
 
 	Box( x, y, w, h, WindowBG, false );
+	char fit[256];
+	const char *text = bMulti ? FitText( Font(), GetText(), w - bw - S( 6 ), fit, sizeof( fit )) : GetText();
 	if( grayed )
-		DisabledText( Font(), x + S( 4 ), y, w - bw - S( 6 ), h, GetText());
+		DisabledText( Font(), x + S( 4 ), y, w - bw - S( 6 ), h, text );
 	else
-		Text( Font(), x + S( 4 ), y, w - bw - S( 6 ), h, GetText(), BaseText );
+		Text( Font(), x + S( 4 ), y, w - bw - S( 6 ), h, text, BaseText );
 
 	// arrow button
 	int bx = x + w - bw + S( 1 ), by = y + S( 1 );
@@ -1427,6 +1481,11 @@ void CSteamPage::Draw()
 // ---------------------------------------------------------------------
 // CSteamList
 
+int SteamUI::WheelRows( void )
+{
+	return EngFuncs::GetCvarFloat( "wheel_fine" ) ? 1 : 3;
+}
+
 CSteamList::CSteamList()
 {
 	m_iResizeCol = -1;
@@ -1441,6 +1500,9 @@ CSteamList::CSteamList()
 	bFramedHintText = false;
 	m_bThumbDrag = false;
 	m_iThumbGrab = 0;
+	iDescFirst = -1;
+	m_iSecondCol = -1;
+	m_bSecondAscend = true;
 	m_bBodyArmed = m_bBodyDragged = false;
 	m_iBodyGrabY = m_iBodyGrabTop = 0;
 }
@@ -1454,8 +1516,11 @@ void CSteamList::ScrollTo( int top )
 void CSteamList::ThumbRect( int &ty, int &th )
 {
 	int count = m_pModel ? m_pModel->GetRows() : 0;
-	th = count > iNumRows ? Q_max( S( 12 ), sbarSize.h * iNumRows / count ) : sbarSize.h;
+	th = count > iNumRows ? Q_min( sbarSize.h, Q_max( S( 28 ), sbarSize.h * iNumRows / count )) : sbarSize.h; // (12 was hard to hit in a long list)
 	ty = sbarPos.y + ( count > iNumRows ? ( sbarSize.h - th ) * iTopItem / ( count - iNumRows ) : 0 );
+	// held: exactly under the pointer, not in steps of a row
+	if( m_bThumbDrag && count > iNumRows )
+		ty = bound( sbarPos.y, uiStatic.cursorY - m_iThumbGrab, sbarPos.y + sbarSize.h - th );
 }
 
 bool CSteamList::KeyDown( int key )
@@ -1466,7 +1531,7 @@ bool CSteamList::KeyDown( int key )
 	// Windows lists: the wheel scrolls three rows and leaves the selection alone
 	if( key == K_MWHEELUP || key == K_MWHEELDOWN )
 	{
-		ScrollTo( iTopItem + ( key == K_MWHEELUP ? -3 : 3 ));
+		ScrollTo( iTopItem + ( key == K_MWHEELUP ? -WheelRows() : WheelRows()));
 		return true;
 	}
 	if( UI::Key::IsLeftMouse( key ) && FBitSet( iFlags, QMF_HASMOUSEFOCUS ))
@@ -1477,9 +1542,12 @@ bool CSteamList::KeyDown( int key )
 		{
 			int ty, th;
 			ThumbRect( ty, th );
-			if( uiStatic.cursorY < ty ) ScrollTo( iTopItem - iNumRows );          // page up
-			else if( uiStatic.cursorY >= ty + th ) ScrollTo( iTopItem + iNumRows ); // page down
-			else { m_bThumbDrag = true; m_iThumbGrab = uiStatic.cursorY - ty; }
+			// beside the thumb: it jumps under the pointer and is held, like a Mac scrollbar (a page
+			// per click there made a near miss with a trackpad jump around)
+			bool on = uiStatic.cursorY >= ty && uiStatic.cursorY < ty + th;
+			m_iThumbGrab = on ? uiStatic.cursorY - ty : th / 2;
+			m_bThumbDrag = true;
+			UpdateDrag();
 			return true;
 		}
 		int edge = ResizeEdgeAt();
@@ -1517,6 +1585,15 @@ bool CSteamList::MouseMove( int x, int y )
 			m_Disp[i + 1].width = Q_max( minW, m_flResizeStart[i + 1] - d ); // widen the stretching column by narrowing the next
 		return true;
 	}
+	UpdateDrag();
+	return true;
+}
+
+// Called every frame from Draw: the menu only passes the pointer's moves to a list while the
+// pointer is inside it, so a drag stopped as soon as the finger drifted past the edge (the
+// scrollbar is right at the edge)
+void CSteamList::UpdateDrag( void )
+{
 	// drag-to-scroll the rows (touchpad / no mouse): past a small threshold it becomes a real
 	// drag — the content follows the finger, like a phone list; a shorter move stays a click
 	if( m_bBodyArmed )
@@ -1528,13 +1605,13 @@ bool CSteamList::MouseMove( int x, int y )
 			if( !m_bBodyDragged && ( dy < 0 ? -dy : dy ) > S( 6 )) { m_bBodyDragged = true; bUserMoved = true; }
 			if( m_bBodyDragged && m_scChSize > 0 )
 				ScrollTo( m_iBodyGrabTop - dy / m_scChSize );
-			if( m_bBodyDragged ) return true;
+			if( m_bBodyDragged ) return;
 		}
 	}
 	if( m_bThumbDrag )
 	{
 		bUserMoved = true;
-		if( !g_bCursorDown ) { m_bThumbDrag = false; return true; }
+		if( !g_bCursorDown ) { m_bThumbDrag = false; return; }
 		int count = m_pModel ? m_pModel->GetRows() : 0;
 		int ty, th;
 		ThumbRect( ty, th );
@@ -1542,7 +1619,6 @@ bool CSteamList::MouseMove( int x, int y )
 		if( range > 0 && count > iNumRows )
 			ScrollTo(( uiStatic.cursorY - m_iThumbGrab - sbarPos.y ) * ( count - iNumRows ) / range );
 	}
-	return true;
 }
 
 void CSteamList::VidInit()
@@ -1752,8 +1828,16 @@ bool CSteamList::KeyUp( int key )
 				int mc = iDispCols ? m_Disp[i].model : i;
 				if( mc >= 0 )
 				{
-					if( GetSortingColumn() != mc ) SetSortingColumn( mc );
-					else SwapOrder();
+					// Shift+click: a second sort (again: turned round, once more: gone). A plain click
+					// on one of the two turns it round, on another column: sorted by that alone
+					bool first = mc != iDescFirst;
+					if( EngFuncs::KEY_IsDown( K_SHIFT ) && GetSortingColumn() != -1 && GetSortingColumn() != mc &&
+						( m_iSecondCol != mc ? SetSecondSort( mc, first ) :
+						m_bSecondAscend == first ? SetSecondSort( mc, !first ) : SetSecondSort( -1 ))) ;
+					else if( GetSortingColumn() == mc ) SwapOrder();
+					else if( m_iSecondCol == mc ) SetSecondSort( mc, !m_bSecondAscend );
+					else { SetSecondSort( -1 ); SetSortingColumn( mc, first ); }
+					if( !bPicked ) { SetTopItem( 0 ); bUserMoved = true; } // a new order: show its start
 					_Event( QM_CHANGED );
 					PlayLocalSound( uiStatic.sounds[SND_GLOW] );
 				}
@@ -1766,8 +1850,19 @@ bool CSteamList::KeyUp( int key )
 	return BaseClass::KeyUp( key );
 }
 
+bool CSteamList::SetSecondSort( int column, bool ascend )
+{
+	if( !m_pModel || !m_pModel->SecondSort( column, ascend )) { m_iSecondCol = -1; return false; }
+	bool changed = column != m_iSecondCol || ascend != m_bSecondAscend;
+	m_iSecondCol = column;
+	m_bSecondAscend = ascend;
+	if( changed && GetSortingColumn() != -1 ) SetSortingColumn( GetSortingColumn(), IsAscend());
+	return true;
+}
+
 void CSteamList::Draw()
 {
+	UpdateDrag();
 	const int x = m_scPos.x, y = m_scPos.y, w = m_scSize.w, h = m_scSize.h;
 	int count = m_pModel ? m_pModel->GetRows() : 0;
 	int listW = w - arrow.w;
@@ -1793,7 +1888,12 @@ void CSteamList::Draw()
 			Box( cx, y, cw, headerSize.h, ControlBG, true );
 			const char *t = iDispCols ? m_Disp[i].header : szHeaderTexts[i];
 			int mc = iDispCols ? m_Disp[i].model : i;
-			if( t && t[0] == '#' && ( !strcmp( t, "#lock" ) || !strcmp( t, "#bots" ) || !strcmp( t, "#secure" ) || !strcmp( t, "#steam" )))
+			// the sorted columns are marked: yellow text, an arrow and a yellow line under the header;
+			// with two, 1 and 2 tell which comes first
+			bool two = m_iSecondCol != -1;
+			int rank = mc < 0 ? 0 : mc == m_iSortingColumn ? 1 : mc == m_iSecondCol ? 2 : 0;
+			bool icon = t && t[0] == '#' && ( !strcmp( t, "#lock" ) || !strcmp( t, "#bots" ) || !strcmp( t, "#secure" ) || !strcmp( t, "#steam" ));
+			if( icon )
 			{
 				DrawHeaderIcon( t, cx, y, cw, headerSize.h );
 				if( UI_CursorInRect( cx, y, cw, headerSize.h ))
@@ -1803,11 +1903,18 @@ void CSteamList::Draw()
 			else
 			{
 				char fit[256];
-				int avail = cw - S( 8 ) - ( mc >= 0 && m_iSortingColumn == mc ? S( 10 ) : 0 );
-				Text( SmallFont(), cx + S( 4 ), y, avail, headerSize.h, FitText( SmallFont(), t, avail, fit, sizeof( fit )), BaseText );
+				int avail = cw - ( rank ? S( two ? 21 : 18 ) : S( 8 ));
+				Text( SmallFont(), cx + S( 4 ), y, avail, headerSize.h, FitText( SmallFont(), t, avail, fit, sizeof( fit )), rank ? BrightControl : BaseText );
+				if( rank )
+				{
+					Arrow( cx + cw - S( two ? 6 : 8 ), y + headerSize.h / 2, S( 7 ), rank == 1 ? m_bAscend : m_bSecondAscend, BrightControl );
+					if( two ) Text( SmallFont(), cx + cw - S( 17 ), y, S( 8 ), headerSize.h, rank == 1 ? "1" : "2", BrightControl );
+				}
+				else if( iDescFirst != -1 && !two && mc >= 0 && UI_CursorInRect( cx, y, cw, headerSize.h ))
+					hoverTip = "Shift+click: sort by this column too";
 			}
-			if( mc >= 0 && m_iSortingColumn == mc )
-				Arrow( cx + cw - S( 8 ), y + headerSize.h / 2, S( 7 ), m_bAscend, DimText );
+			if( rank )
+				UI_FillRect( cx + S( 2 ), y + headerSize.h - S( 3 ), cw - S( 4 ), Q_max( 1, S( 2 )), BrightControl );
 			cx += cw;
 		}
 		if( !cols )

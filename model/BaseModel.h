@@ -50,6 +50,7 @@ public:
 
 	// sorting
 	virtual bool Sort( int column, bool ascend ) { return false; } // false means no sorting support for column
+	virtual bool SecondSort( int column, bool ascend ) { return false; } // rows equal in the sorted column: by this one (-1 none)
 };
 
 #endif // BASE_MODEL_H

@@ -159,9 +159,10 @@ static void ProbeRetryMissing( const char *sadr, bool needInfo, bool needRules )
 static void ProbeLang( const char *sadr, char *lang, int size, bool *done );
 // the server's download address (sv_downloadurl in its rules, or downloadurls.lst from joining it
 // before) is on a .ru / .ro site
-static bool DownloadSiteRuRo( const char *sadr );
-static bool UrlIsRuRo( const char *url );
-static volatile bool s_bWantRules; // "Hide Russian & Romanian" is on: ask servers for their rules
+static int DownloadSite( const char *sadr );
+static int UrlSite( const char *url );
+enum { SITE_RU = 1, SITE_RO = 2, SITE_BY = 4 };
+static volatile bool s_bWantRules; // "Hide countries" is on with RU, RO or BY: ask servers for their rules
 static void RememberFake( const char *sadr, int flags );          // fake_servers_found.txt
 static bool IsFoundFake( const char *sadr );
 #define FILTER_MAX_MAPS 16
@@ -285,8 +286,7 @@ struct server_t
 	int CountryCmp( const server_t &other ) const
 	{
 		// unknown countries last in both directions would need two functions; keep them last ascending
-		int r = strcmp( country[0] ? country : "~~", other.country[0] ? other.country : "~~" );
-		return r ? r : ( ping > other.ping ) - ( ping < other.ping );
+		return strcmp( country[0] ? country : "~~", other.country[0] ? other.country : "~~" );
 	}
 
 	int LastPlayedCmp( const server_t &other ) const
@@ -313,25 +313,44 @@ struct server_t
 		return numcl >= maxcl;
 	}
 
-#define GENERATE_COMPAR_FN( method ) \
-	static int method ## Ascend( const void *a, const void *b ) \
-	{\
-		return (( const server_t *)a)->method( *(( const server_t *)b) );\
-	}\
-	static int method ## Descend( const void *a, const void *b ) \
-	{\
-		return (( const server_t *)b)->method( *(( const server_t *)a) );\
-	}\
-
-	GENERATE_COMPAR_FN( NameCmp )
-	GENERATE_COMPAR_FN( AdrCmp )
-	GENERATE_COMPAR_FN( MapCmp )
-	GENERATE_COMPAR_FN( ClientCmp )
-	GENERATE_COMPAR_FN( PingCmp )
-	GENERATE_COMPAR_FN( CountryCmp )
-	GENERATE_COMPAR_FN( LastPlayedCmp )
-#undef GENERATE_COMPAR_FN
+	// One column's order. The icon columns: ascending = the servers with the icon first.
+	// "steps": latency in steps of 50 ms (as the first of two sorts: 31 and 34 ms count as the same,
+	// or the second sort would never decide anything)
+	static int CmpCol( int col, bool asc, bool steps, const server_t &a, const server_t &b );
+	// what the list is sorted by: first[], then the best ping
+	struct sortkey_t { int col; bool asc; };
+	static sortkey_t s_Sort[2];
+	static int CmpRows( const void *pa, const void *pb )
+	{
+		const server_t &a = *(const server_t *)pa, &b = *(const server_t *)pb;
+		bool two = s_Sort[1].col != -1;
+		int r = CmpCol( s_Sort[0].col, s_Sort[0].asc, two, a, b );
+		if( !r && two ) r = CmpCol( s_Sort[1].col, s_Sort[1].asc, false, a, b );
+		return r ? r : a.PingCmp( b );
+	}
 };
+server_t::sortkey_t server_t::s_Sort[2] = { { -1, true }, { -1, true } };
+
+int server_t::CmpCol( int col, bool asc, bool steps, const server_t &a, const server_t &b )
+{
+	int r = 0;
+	switch( col )
+	{
+	case COLUMN_NAME: r = a.NameCmp( b ); break;
+	case COLUMN_MAP: r = a.MapCmp( b ); break;
+	case COLUMN_PLAYERS: r = a.ClientCmp( b ); break;
+	case COLUMN_PING: r = steps ? (int)( a.ping * 20.0f ) - (int)( b.ping * 20.0f ) : a.PingCmp( b ); break;
+	case COLUMN_IP: r = a.AdrCmp( b ); break;
+	case COLUMN_COUNTRY: r = a.CountryCmp( b ); break;
+	case COLUMN_LASTPLAYED: r = a.LastPlayedCmp( b ); break;
+	case COLUMN_SECURE: r = ( b.vac == 2 ) - ( a.vac == 2 ); break;
+	case COLUMN_PASSWORD: r = (int)b.havePassword - (int)a.havePassword; break;
+	case COLUMN_BOTS: r = ( b.bots > 0 ) - ( a.bots > 0 ); break;
+	case COLUMN_STEAMONLY: r = ( b.steamOnly != 0 ) - ( a.steamOnly != 0 ); break;
+	}
+	return asc ? r : -r;
+}
+
 
 struct favlist_entry_t
 {
@@ -503,7 +522,8 @@ public:
 		filterNoPassword = false;
 		filterHideBots = false;
 		filterSteamAccount = false;
-		filterHideRuRo = false;
+		filterHideCountries = false;
+		hideCountries[0] = 0;
 		filterMapText[0] = 0;
 		filterNameText[0] = 0;
 		filterCountry[0] = 0;
@@ -512,7 +532,7 @@ public:
 	bool filterNoPassword;
 	bool filterHideBots;    // Internet tab: hide every server that reports bots
 	bool filterSteamAccount; // "Has associated Steam account": only servers logged in to Steam
-	bool filterHideRuRo;    // "Hide Russian & Romanian servers" checkbox (works with any country choice)
+	bool filterHideCountries; // "Hide countries" is ticked (which: hideCountries)
 	// every server that answered (shown or not), for the Country list's counts
 	CUtlVector<server_t> seen;
 	double lastSeen = 0;
@@ -529,7 +549,7 @@ public:
 	char filterMapText[64]; // part of the map name, like Steam's Map box
 	char filterNameText[64]; // part of the server name
 	char filterCountry[64];  // "LV LT" shows only those; "-RU -RO" hides those
-	// "Hide Russian & Romanian": hosted in RU/RO, or (outside Ukraine) a .ru/.ro address or
+	// "Hide countries": hosted in one of them. For RU / RO / BY also (outside Ukraine) by name: e.g. (outside Ukraine) a .ru/.ro address or
 	// an "RU" tag in the name, or Russian-only letters (ы э ё). Servers hosted in Ukraine, and
 	// names with Ukrainian letters (і ї є ґ) or a UA tag, are never hidden by name.
 	static bool AsciiWord( const char *s, const char *w )
@@ -543,19 +563,30 @@ public:
 		}
 		return false;
 	}
-	static bool LooksRussianOrRomanian( const server_t &sv )
+	char hideCountries[800]; // "RU RO BY": the codes ticked in the "Hide countries" list
+	bool Hides( const char *cc ) const { return AsciiWord( hideCountries, cc ); }
+	bool HiddenCountry( const server_t &sv ) const
 	{
-		if( !strcmp( sv.country, "RU" ) || !strcmp( sv.country, "RO" )) return true;
+		if( sv.country[0] && Hides( sv.country )) return true;
+		// servers of these three are often hosted elsewhere: told by their name, site and language too
+		bool hRu = Hides( "RU" ), hRo = Hides( "RO" ), hBy = Hides( "BY" );
+		if( !hRu && !hRo && !hBy ) return false;
 		const char *n = sv.name;
 		// a .ro / .ru web address in the name is always hidden, wherever it's hosted
 		// (user's choice: "[ServHost.ru] ..." scam servers sit on Moldovan addresses)
 		for( const char *p = n; ( p = strchr( p, '.' )) != NULL; p++ )
 		{
-			if(( !strncasecmp( p + 1, "ro", 2 ) || !strncasecmp( p + 1, "ru", 2 )) && !isalpha( (unsigned char)p[3] ))
+			if((( hRo && !strncasecmp( p + 1, "ro", 2 )) || ( hRu && !strncasecmp( p + 1, "ru", 2 )) ||
+				( hBy && !strncasecmp( p + 1, "by", 2 ))) && !isalpha( (unsigned char)p[3] ))
 				return true;
 		}
 		// files from a .ru / .ro site (sv_downloadurl): a Russian / Romanian server whatever its name
-		if( DownloadSiteRuRo( EngFuncs::NET_AdrToString( sv.adr ))) return true;
+		int site = DownloadSite( EngFuncs::NET_AdrToString( sv.adr ));
+		if(( hRu && site == SITE_RU ) || ( hRo && site == SITE_RO ) || ( hBy && site == SITE_BY )) return true;
+		// Belarus in the name ("by" alone is an English word: not a sign)
+		if( hBy && ( strcasestr( n, "belarus" ) || strstr( n, "\xd0\xb5\xd0\xbb\xd0\xb0\xd1\x80\xd1\x83\xd1\x81" ) || // еларус
+			strstr( n, "\xd0\x95\xd0\x9b\xd0\x90\xd0\xa0\xd0\xa3\xd0\xa1" ))) // ЕЛАРУС
+			return true;
 		if( !strcmp( sv.country, "UA" ) || !strcmp( sv.country, "MD" )) return false; // Ukraine, Moldova: otherwise never by name
 		char amxLang[12]; bool amxDone;
 		ProbeLang( EngFuncs::NET_AdrToString( sv.adr ), amxLang, sizeof( amxLang ), &amxDone );
@@ -579,13 +610,14 @@ public:
 			strstr( n, "\xd1\x83\xd0\xba\xd1\x80\xd0\xb0" ) || strstr( n, "\xd0\xa3\xd0\xba\xd1\x80\xd0\xb0" ) || strstr( n, "\xd0\xa3\xd0\x9a\xd0\xa0\xd0\x90" )) // укра Укра УКРА
 			return false;
 		// the AMX Mod X language in its rules: amx_language ru / ro (a Russian server hosted in Sweden...)
-		if( !strcasecmp( amxLang, "ru" ) || !strcasecmp( amxLang, "ro" ) || !strncasecmp( amxLang, "russian", 7 ) || !strncasecmp( amxLang, "romanian", 8 ))
+		if(( hRu && ( !strcasecmp( amxLang, "ru" ) || !strncasecmp( amxLang, "russian", 7 ))) ||
+			( hRo && ( !strcasecmp( amxLang, "ro" ) || !strncasecmp( amxLang, "romanian", 8 ))))
 			return true;
-		if( AsciiWord( n, "ru" )) return true; // [RU], {ru/en}
-		if( ro || AsciiWord( n, "romania" ) || strcasestr( n, "romanesc" ) || AsciiWord( n, "romanesti" ) ||
-			AsciiWord( n, "jucatori" ) || AsciiWord( n, "gratuit" ) || AsciiWord( n, "gratuita" ))
+		if( hRu && AsciiWord( n, "ru" )) return true; // [RU], {ru/en}
+		if( hRo && ( ro || AsciiWord( n, "romania" ) || strcasestr( n, "romanesc" ) || AsciiWord( n, "romanesti" ) ||
+			AsciiWord( n, "jucatori" ) || AsciiWord( n, "gratuit" ) || AsciiWord( n, "gratuita" )))
 			return true; // Romanian words
-		return ru;
+		return hRu && ru;
 	}
 	bool CountryPasses( const char *cc ) const
 	{
@@ -627,7 +659,7 @@ public:
 		if( filterSecure == 2 && server.vac == 2 ) return false;
 		if( filterMapText[0] && !strcasestr( server.mapname, filterMapText )) return false;
 		if( filterNameText[0] && !strcasestr( server.name, filterNameText )) return false;
-		if( filterHideRuRo && LooksRussianOrRomanian( server )) return false;
+		if( filterHideCountries && HiddenCountry( server )) return false;
 		if( filterCountry[0] && !CountryPasses( server.country )) return false;
 		return true;
 	}
@@ -757,19 +789,30 @@ public:
 	bool Anchored() const { return freezeView || hoverFreeze; }
 	bool bulkAdd = false;    // re-adding a whole tab: append, sort once at the end
 	typedef int (*cmpfn_t)( const void *, const void * );
+	static bool CanSort( int col )
+	{
+		return col == COLUMN_NAME || col == COLUMN_MAP || col == COLUMN_PLAYERS || col == COLUMN_PING || col == COLUMN_IP ||
+			col == COLUMN_COUNTRY || col == COLUMN_LASTPLAYED || col == COLUMN_SECURE || col == COLUMN_PASSWORD ||
+			col == COLUMN_BOTS || col == COLUMN_STEAMONLY;
+	}
+	// Shift+click on a second header: sorted by the first, and by this one where the first is equal
+	int m_iSecondCol = -1;
+	bool m_bSecondAscend = true;
+	bool SecondSort( int column, bool ascend ) override
+	{
+		if( column != -1 && !CanSort( column )) return false;
+		m_iSecondCol = column;
+		m_bSecondAscend = ascend;
+		return true;
+	}
 	cmpfn_t CurCmp() const
 	{
-		switch( m_iSortingColumn )
-		{
-		case COLUMN_NAME: return m_bAscend ? server_t::NameCmpAscend : server_t::NameCmpDescend;
-		case COLUMN_MAP: return m_bAscend ? server_t::MapCmpAscend : server_t::MapCmpDescend;
-		case COLUMN_PLAYERS: return m_bAscend ? server_t::ClientCmpAscend : server_t::ClientCmpDescend;
-		case COLUMN_PING: return m_bAscend ? server_t::PingCmpAscend : server_t::PingCmpDescend;
-		case COLUMN_IP: return m_bAscend ? server_t::AdrCmpAscend : server_t::AdrCmpDescend;
-		case COLUMN_COUNTRY: return m_bAscend ? server_t::CountryCmpAscend : server_t::CountryCmpDescend;
-		case COLUMN_LASTPLAYED: return m_bAscend ? server_t::LastPlayedCmpAscend : server_t::LastPlayedCmpDescend;
-		}
-		return NULL;
+		if( !CanSort( m_iSortingColumn )) return NULL;
+		server_t::s_Sort[0].col = m_iSortingColumn;
+		server_t::s_Sort[0].asc = m_bAscend;
+		server_t::s_Sort[1].col = m_iSecondCol;
+		server_t::s_Sort[1].asc = m_bSecondAscend;
+		return server_t::CmpRows;
 	}
 	void InsertRow( const server_t &sv )
 	{
@@ -801,7 +844,9 @@ public:
 			// so the selected server stays on the same line of the screen
 			bool aboveSel = anchorSel >= 0 && pos <= anchorSel;
 			if( aboveSel ) anchorSel++;
-			if( aboveSel || pos <= anchorTop ) anchorTop++;
+			// at the top with nothing picked it stays at the top (it was pushed to the middle of the
+			// list while the servers loaded, as soon as the pointer was over it)
+			if( aboveSel || ( pos <= anchorTop && ( anchorSel >= 0 || anchorTop > 0 ))) anchorTop++;
 		}
 	}
 	void RemoveRow( int i )
@@ -817,7 +862,7 @@ public:
 	{
 		static double next;
 		double now = EngFuncs::DoubleTime();
-		s_bWantRules = filterHideRuRo;
+		s_bWantRules = filterHideCountries && ( Hides( "RU" ) || Hides( "RO" ) || Hides( "BY" ));
 		if( now < next ) return;
 		next = now + 0.25;
 		bool removed = false;
@@ -937,6 +982,9 @@ public:
 	void RetryMissing( void );
 	bool m_bRetried = false;
 	void PumpPings( void );
+	void SortNewPings( void );
+	void FitFilterChecks( void );
+	bool m_bPingSort = false;
 	double m_flFinalSort = 0;
 	double m_flQueueDone = 0;
 	void FavoriteServer( void );
@@ -994,7 +1042,8 @@ public:
 	void PlaceOnPage( CMenuBaseItem &item, const char *name, int fx, int fy, int fw, int fh, bool filters = false );
 	void UpdateCountryCounts();
 	CSteamLabel lFilterLatency, lFilterMap, lFilterProto, lFilterSecure;
-	CSteamCheck chkNotFull, chkNotEmpty, chkNoPassword, chkHideBots, chkHideRuRo, chkSteamAccount;
+	CSteamCheck chkNotFull, chkNotEmpty, chkNoPassword, chkHideBots, chkHideCountries, chkSteamAccount;
+	CSteamCombo hideCountryList; // many can be ticked; next to "Hide countries"
 	CSteamEntry filterMapText;
 	CSteamLabel lFilterName, lFilterCountry;
 	CSteamEntry filterNameText;
@@ -1070,7 +1119,7 @@ static void SanitizeServerField( char *dst, const char *src, size_t size );
 #define FAKE_RENAMED   4 // answers with a different server's name seconds later (proxy farms)
 #define FAKE_FARM      8 // 3+ servers on one IP, same map, the very same player count (copies with other names)
 static struct { char sadr[48]; double t; float rtt; signed char vac; unsigned char bots; unsigned char players, stage, fake, reprobe; char name[64], name2[64];
-	unsigned char rules; unsigned short rulesGot; unsigned char rulesTotal; char lang[12]; bool dlRuRo; unsigned char steam; bool nonSteamOk;
+	unsigned char rules; unsigned short rulesGot; unsigned char rulesTotal; char lang[12]; unsigned char dlRuRo; unsigned char steam; bool nonSteamOk;
 	double tRetry; unsigned char retries;
 	unsigned char own, posted;
 	double pt, lastSend; float calm; bool calmAsked; } s_Sent[SENT_SLOTS]; // rules: 0 not asked, 1 asked, 2 read
@@ -1127,7 +1176,7 @@ static void RulesReply( const char *sadr, const unsigned char *buf, int n, int t
 {
 	char lang[12] = "";
 	const unsigned char *e = buf + n;
-	bool dlRuRo = false;
+	int dlRuRo = 0;
 	for( const unsigned char *p = buf; p + 15 < e; p++ )
 	{
 		if( memcmp( p, "sv_downloadurl", 15 )) continue; // key and its 0
@@ -1136,7 +1185,7 @@ static void RulesReply( const char *sadr, const unsigned char *buf, int n, int t
 		int i = 0;
 		while( q < e && *q && i < (int)sizeof( url ) - 1 ) url[i++] = *q++;
 		url[i] = 0;
-		dlRuRo = UrlIsRuRo( url );
+		dlRuRo = UrlSite( url );
 		break;
 	}
 	// ReUnion / dproto (they let non-Steam players in) say so in the rules
@@ -1161,7 +1210,7 @@ static void RulesReply( const char *sadr, const unsigned char *buf, int n, int t
 	if( k >= 0 && s_Sent[k].rules == 1 )
 	{
 		if( lang[0] ) Q_strncpy( s_Sent[k].lang, lang, sizeof( s_Sent[k].lang ));
-		if( dlRuRo ) s_Sent[k].dlRuRo = true;
+		if( dlRuRo ) s_Sent[k].dlRuRo = dlRuRo;
 		if( nonSteam ) s_Sent[k].nonSteamOk = true;
 		if( total <= 1 ) s_Sent[k].rules = 2;
 		else
@@ -1482,7 +1531,7 @@ static void PingSend( const char *sadr, bool own = false )
 	pthread_mutex_lock( &s_PingLock );
 	int k = SentSlot( sadr, true );
 	if( k >= 0 ) { s_Sent[k].t = PingClock(); s_Sent[k].rtt = 0; s_Sent[k].vac = 0; s_Sent[k].bots = 0; s_Sent[k].stage = 0; s_Sent[k].name[0] = 0; s_Sent[k].name2[0] = 0; s_Sent[k].reprobe = 0;
-		s_Sent[k].rules = 0; s_Sent[k].rulesGot = 0; s_Sent[k].rulesTotal = 0; s_Sent[k].lang[0] = 0; s_Sent[k].dlRuRo = false; s_Sent[k].steam = 0; s_Sent[k].nonSteamOk = false;
+		s_Sent[k].rules = 0; s_Sent[k].rulesGot = 0; s_Sent[k].rulesTotal = 0; s_Sent[k].lang[0] = 0; s_Sent[k].dlRuRo = 0; s_Sent[k].steam = 0; s_Sent[k].nonSteamOk = false;
 		s_Sent[k].tRetry = 0; s_Sent[k].retries = 0; s_Sent[k].own = own; s_Sent[k].posted = 0;
 		s_Sent[k].pt = s_Sent[k].lastSend = s_Sent[k].t; s_Sent[k].calm = 0; s_Sent[k].calmAsked = false; }
 	pthread_mutex_unlock( &s_PingLock );
@@ -1564,11 +1613,11 @@ static void ProbeRetryMissing( const char *sadr, bool needInfo, bool needRules )
 	pthread_mutex_unlock( &s_PingLock );
 	if( send ) PingAgain( sadr );
 }
-static bool ProbeDlRuRo( const char *sadr )
+static int ProbeDlRuRo( const char *sadr )
 {
 	pthread_mutex_lock( &s_PingLock );
 	int k = SentSlot( sadr, false );
-	bool r = k >= 0 && s_Sent[k].dlRuRo;
+	int r = k >= 0 ? s_Sent[k].dlRuRo : 0;
 	pthread_mutex_unlock( &s_PingLock );
 	return r;
 }
@@ -1740,7 +1789,7 @@ int UI_ServerIsVac( const char * ) { return 0; }
 static int ProbeSteamOnly( const char * ) { return 0; }
 static void LoadSteamRejects( void ) {}
 static void ProbeLang( const char *, char *lang, int, bool *done ) { lang[0] = 0; *done = true; }
-static bool ProbeDlRuRo( const char * ) { return false; }
+static int ProbeDlRuRo( const char * ) { return false; }
 static void ProbeRetryMissing( const char *, bool, bool ) { }
 static void ProbeAskAgain( const char * ) { }
 static double SinceSent( const char *sadr ) { int k = SentSlot( sadr, false ); return k >= 0 && s_Sent[k].t > 0 ? EngFuncs::DoubleTime() - s_Sent[k].t : -1; }
@@ -2257,21 +2306,25 @@ static void LoadFoundFakes( void )
 	EngFuncs::COM_FreeFile( data );
 }
 
-// "http://dwde.entrysoft.ro:85/..." -> the site name ends in .ru / .ro
-static bool UrlIsRuRo( const char *url )
+// "http://dwde.entrysoft.ro:85/..." -> which of .ru / .ro / .by the site name ends in (SITE_*, 0 none)
+static int UrlSite( const char *url )
 {
 	const char *h = strstr( url, "://" );
 	h = h ? h + 3 : url;
 	int n = (int)strcspn( h, ":/?" );
 	while( n > 0 && h[n - 1] == '.' ) n--;
-	return n > 3 && h[n - 3] == '.' && ( !strncasecmp( h + n - 2, "ru", 2 ) || !strncasecmp( h + n - 2, "ro", 2 ));
+	if( n <= 3 || h[n - 3] != '.' ) return 0;
+	h += n - 2;
+	return !strncasecmp( h, "ru", 2 ) ? SITE_RU : !strncasecmp( h, "ro", 2 ) ? SITE_RO : !strncasecmp( h, "by", 2 ) ? SITE_BY : 0;
 }
 
 // servers joined before whose download site is .ru / .ro (downloadurls.lst, kept by the engine)
 static CUtlVector<CUtlString> s_RuRoDl;
+static CUtlVector<int> s_RuRoDlSite;
 static void LoadRuRoDownloads( void )
 {
 	s_RuRoDl.RemoveAll();
+	s_RuRoDlSite.RemoveAll();
 	int len = 0;
 	char *data = (char *)EngFuncs::COM_LoadFile( "downloadurls.lst", &len );
 	if( !data ) return;
@@ -2286,17 +2339,18 @@ static void LoadRuRoDownloads( void )
 		if( sp )
 		{
 			*sp = 0;
-			if( UrlIsRuRo( sp + 1 )) s_RuRoDl.AddToTail( CUtlString( buf ));
+			int site = UrlSite( sp + 1 );
+			if( site ) { s_RuRoDl.AddToTail( CUtlString( buf )); s_RuRoDlSite.AddToTail( site ); }
 		}
 		line = end + 1;
 	}
 	EngFuncs::COM_FreeFile( data );
 }
 
-static bool DownloadSiteRuRo( const char *sadr )
+static int DownloadSite( const char *sadr )
 {
 	FOR_EACH_VEC( s_RuRoDl, i )
-		if( !strcmp( s_RuRoDl[i].String(), sadr )) return true;
+		if( !strcmp( s_RuRoDl[i].String(), sadr )) return s_RuRoDlSite[i];
 	return ProbeDlRuRo( sadr );
 }
 
@@ -2559,41 +2613,9 @@ bool CMenuGameListModel::SortRows( int column, bool ascend )
 		return false; // disabled
 
 	m_bAscend = ascend;
-	switch( column )
-	{
-	case COLUMN_PASSWORD:
-		return false;
-	case COLUMN_NAME:
-		qsort( servers.Base(), servers.Count(), sizeof( server_t ),
-			ascend ? server_t::NameCmpAscend : server_t::NameCmpDescend );
-		return true;
-	case COLUMN_MAP:
-		qsort( servers.Base(), servers.Count(), sizeof( server_t ),
-			ascend ? server_t::MapCmpAscend : server_t::MapCmpDescend );
-		return true;
-	case COLUMN_PLAYERS:
-		qsort( servers.Base(), servers.Count(), sizeof( server_t ),
-			ascend ? server_t::ClientCmpAscend : server_t::ClientCmpDescend );
-		return true;
-	case COLUMN_PING:
-		qsort( servers.Base(), servers.Count(), sizeof( server_t ),
-			ascend ? server_t::PingCmpAscend : server_t::PingCmpDescend );
-		return true;
-	case COLUMN_IP:
-		qsort( servers.Base(), servers.Count(), sizeof( server_t ),
-			ascend ? server_t::AdrCmpAscend : server_t::AdrCmpDescend );
-		return true;
-	case COLUMN_COUNTRY:
-		qsort( servers.Base(), servers.Count(), sizeof( server_t ),
-			ascend ? server_t::CountryCmpAscend : server_t::CountryCmpDescend );
-		return true;
-	case COLUMN_LASTPLAYED:
-		qsort( servers.Base(), servers.Count(), sizeof( server_t ),
-			ascend ? server_t::LastPlayedCmpAscend : server_t::LastPlayedCmpDescend );
-		return true;
-	}
-
-	return false;
+	if( !CurCmp()) return false;
+	qsort( servers.Base(), servers.Count(), sizeof( server_t ), CurCmp());
+	return true;
 }
 
 /*
@@ -3193,9 +3215,29 @@ void CMenuServerBrowser::PumpPings( void )
 				gameListModel.AddServerToList( buf[i].adr, buf[i].info, buf[i].favorite );
 		}
 	gameListModel.UpdateMeasuredPings();
-	if( !gameListModel.Anchored()) // (the user isn't looking through the list)
-		gameListModel.Sort( gameListModel.SortColumn(), gameListModel.SortAscend());
+	m_bPingSort = true;
 	Con_DPrintf( "Server browser: ping round %d done\n", round );
+}
+
+// A ping round changed the numbers: put the rows in order. Not after the user clicked or scrolled
+// in the list, and not under a moving pointer: once it has been still for a second (it nearly always
+// rests on the list, which then kept the order of the first, wrong pings)
+void CMenuServerBrowser::SortNewPings( void )
+{
+	static int x, y;
+	static double since;
+	double now = EngFuncs::DoubleTime();
+	if( x != uiStatic.cursorX || y != uiStatic.cursorY )
+	{
+		x = uiStatic.cursorX; y = uiStatic.cursorY;
+		since = now;
+	}
+	if( !m_bPingSort || gameListModel.freezeView || ( gameListModel.hoverFreeze && now - since < 1.0 ))
+		return;
+	m_bPingSort = false;
+	if( !gameList.bPicked )
+		gameListModel.anchorSel = -1; // nothing picked: the view stays at its place, not with a row
+	gameListModel.Sort( gameListModel.SortColumn(), gameListModel.SortAscend());
 }
 
 // Steam's "Refresh all": empty the list and fill it again from scratch, sorted as the
@@ -3479,7 +3521,7 @@ void CMenuServerBrowser::UpdateSteamStatus( void )
 	}
 	if( !t || (long long)time( NULL ) - t > 30 )
 	{
-		Q_strncpy( m_szSteamStatus, "Steam login is on, but the Steam helper isn't answering: restart the game if joining fails.", sizeof( m_szSteamStatus ));
+		Q_strncpy( m_szSteamStatus, "The Steam helper isn't answering: you join without Steam. Servers marked S (Steam only) will refuse you.", sizeof( m_szSteamStatus ));
 		steamStatus.color = 0xFFFFC864;
 	}
 	else if( !strcmp( st, "ok" ))
@@ -3489,7 +3531,7 @@ void CMenuServerBrowser::UpdateSteamStatus( void )
 	}
 	else
 	{
-		Q_strncpy( m_szSteamStatus, "Steam login is on, but Steam isn't running or isn't logged in: Steam servers will refuse you.", sizeof( m_szSteamStatus ));
+		Q_strncpy( m_szSteamStatus, "Steam isn't running or logged in: you join without it. Servers marked S (Steam only) will refuse you.", sizeof( m_szSteamStatus ));
 		steamStatus.color = 0xFFFF7864;
 	}
 }
@@ -3515,9 +3557,11 @@ void CMenuServerBrowser::Draw( void )
 	// did the user click, scroll or use the keys in the list? then that is the view to keep
 	if( gameList.bUserMoved && gameListModel.GetRows() > 0 )
 	{
-		gameListModel.anchorSel = gameList.GetCurrentIndex();
+		// (row 0 is "current" before anything is picked: that one must not hold the view)
+		gameListModel.anchorSel = gameList.bPicked ? gameList.GetCurrentIndex() : -1;
 		gameListModel.anchorTop = gameList.GetTopItem();
-		gameListModel.freezeView = true;
+		gameListModel.freezeView = gameList.bPicked || gameListModel.anchorTop > 0;
+		gameListModel.haveSelAdr = false;
 		if( gameListModel.servers.IsValidIndex( gameListModel.anchorSel ))
 		{
 			gameListModel.selAdr = gameListModel.servers[gameListModel.anchorSel].adr;
@@ -3531,7 +3575,7 @@ void CMenuServerBrowser::Draw( void )
 			UI_CursorInRect( gameList.GetRenderPosition(), gameList.GetRenderSize());
 		if( over && !gameListModel.Anchored())
 		{
-			gameListModel.anchorSel = gameList.GetCurrentIndex();
+			gameListModel.anchorSel = gameList.bPicked ? gameList.GetCurrentIndex() : -1;
 			gameListModel.anchorTop = gameList.GetTopItem();
 			gameListModel.hoverFreeze = true;
 		}
@@ -3550,6 +3594,7 @@ void CMenuServerBrowser::Draw( void )
 	RetryMissing();
 	PumpPings();
 	gameListModel.UpdateMeasuredPings();
+	SortNewPings();
 	SaveFoundFakes( false );
 	gameListModel.SortIfDirty();
 	// the highlight follows the picked server wherever its row went
@@ -3684,6 +3729,7 @@ void CMenuServerBrowser::_Init( void )
 	gameList.SetupColumn( COLUMN_PLAYERS, "", 57.0f, true );
 	gameList.SetupColumn( COLUMN_PING, "", 60.0f, true );
 	gameList.SetupColumn( COLUMN_IP, "", 0, true );
+	gameList.iDescFirst = COLUMN_PLAYERS; // the first click on Players: the fullest servers on top
 	gameList.SetDisplayColumn( 0, COLUMN_PASSWORD, "#lock", 17.0f, true );
 	gameList.SetupColumn( COLUMN_BOTS, "", 0, true );
 	gameList.SetupColumn( COLUMN_SECURE, "", 0, true );
@@ -3693,13 +3739,13 @@ void CMenuServerBrowser::_Init( void )
 	Q_strncpy( m_szPlayersHeader, LF( "ServerBrowser_Players", "Players" ), sizeof( m_szPlayersHeader ));
 	gameList.SetupColumn( COLUMN_STEAMONLY, "", 0, true );
 	gameList.SetDisplayColumn( 3, COLUMN_STEAMONLY, "#steam", 20.0f, true );
-	gameList.SetDisplayColumn( 4, COLUMN_PLAYERS, m_szPlayersHeader, 92.0f, true ); // wide enough for "Players (13829)"
+	gameList.SetDisplayColumn( 4, COLUMN_PLAYERS, m_szPlayersHeader, 100.0f, true ); // wide enough for "Players (13829)", a sort number and arrow
 	gameList.SetDisplayColumn( 5, COLUMN_NAME, m_szServersHeader, 1.0f, false );
 	gameList.SetDisplayColumn( 6, -1, LF( "ServerBrowser_Game", "Game" ), 119.0f, true, gMenu.m_gameinfo.title );
 	gameList.SetDisplayColumn( 7, COLUMN_MAP, LF( "ServerBrowser_Map", "Map" ), 96.0f, true );
 	gameList.SetupColumn( COLUMN_COUNTRY, "", 0, true );
 	gameList.SetDisplayColumn( 8, COLUMN_COUNTRY, "Country", 52.0f, true );
-	gameList.SetDisplayColumn( 9, COLUMN_PING, LF( "ServerBrowser_Latency", "Latency" ), 60.0f, true );
+	gameList.SetDisplayColumn( 9, COLUMN_PING, LF( "ServerBrowser_Latency", "Latency" ), 68.0f, true );
 	gameList.bCleanCells = true;
 	gameList.bAllowSorting = true;
 	gameList.onChanged = VoidCb( &CMenuServerBrowser::OnChangeSelectedServer );
@@ -4106,8 +4152,19 @@ void CMenuServerBrowser::_Init( void )
 	chkHideBots.onChanged = VoidCb( &CMenuServerBrowser::FilterChanged );
 	// under Anti-cheat in the left column; on by default (saved)
 	EngFuncs::CvarRegister( "ui_sb_hideruro", "1", FCVAR_ARCHIVE );
-	chkHideRuRo.szName = "Hide Russian & Romanian servers";
-	chkHideRuRo.bChecked = EngFuncs::GetCvarFloat( "ui_sb_hideruro" ) != 0.0f;
+	chkHideCountries.szName = "Hide countries";
+	// which ones: the player's choice (saved); the ticked ones are at the top of the list
+	EngFuncs::CvarRegister( "ui_sb_hidecountries", "RU RO BY", FCVAR_ARCHIVE );
+	hideCountryList.bMulti = true;
+	hideCountryList.SetMarks( EngFuncs::GetCvarString( "ui_sb_hidecountries" ));
+	if( !hideCountryList.Count())
+		for( int pass = 0; pass < 2; pass++ )
+			for( int i = 1; i < filterCountryList.Count(); i++ )
+				if( hideCountryList.Marked( filterCountryList.ItemValue( i )) == ( pass == 0 ))
+					hideCountryList.AddItem( filterCountryList.ItemText( i ), filterCountryList.ItemValue( i ));
+	hideCountryList.iVisibleRows = 14;
+	hideCountryList.onChanged = VoidCb( &CMenuServerBrowser::FilterChanged );
+	chkHideCountries.bChecked = EngFuncs::GetCvarFloat( "ui_sb_hideruro" ) != 0.0f;
 	// Valve's own fourth check box: servers logged in to Steam (real Steam players can only be
 	// checked by those); off by default (saved)
 	EngFuncs::CvarRegister( "ui_sb_steamaccount", "0", FCVAR_ARCHIVE );
@@ -4116,14 +4173,15 @@ void CMenuServerBrowser::_Init( void )
 	chkSteamAccount.onChanged = VoidCb( &CMenuServerBrowser::FilterChanged );
 	// two more rows in Valve's check box column: the six share the space of the four
 	{
-		CSteamCheck *col[] = { &chkNotFull, &chkNotEmpty, &chkNoPassword, &chkSteamAccount, &chkHideBots, &chkHideRuRo };
+		CSteamCheck *col[] = { &chkNotFull, &chkNotEmpty, &chkNoPassword, &chkSteamAccount, &chkHideBots, &chkHideCountries };
 		int top = chkNotFull.pos.y, bottom = chkHideBots.pos.y + chkHideBots.size.h;
 		int x = chkNotFull.pos.x, w = chkHideBots.size.w;
 		int rowH = ( bottom - top ) / 6;
 		for( int i = 0; i < 6; i++ )
 			col[i]->SetRect( x, top + i * rowH, w, rowH );
+		hideCountryList.SetRect( x + 110, top + 5 * rowH, w - 110, rowH );
 	}
-	chkHideRuRo.onChanged = VoidCb( &CMenuServerBrowser::FilterChanged );
+	chkHideCountries.onChanged = VoidCb( &CMenuServerBrowser::FilterChanged );
 	filterEmpty.AddItem( "", '0' );
 	filterEmpty.AddItem( "", 0 );
 	filterEmpty.SelectLast( false );
@@ -4145,7 +4203,8 @@ void CMenuServerBrowser::_Init( void )
 	AddItem( chkNoPassword );
 	AddItem( chkHideBots );
 	AddItem( chkSteamAccount );
-	AddItem( chkHideRuRo );
+	AddItem( chkHideCountries );
+	AddItem( hideCountryList );
 	AddItem( chkNotFull );
 	AddItem( chkNotEmpty );
 
@@ -4241,13 +4300,23 @@ void CMenuServerBrowser::FilterChanged( void )
 	EngFuncs::CvarSetValue( "ui_sb_hidebots", chkHideBots.bChecked ? 1.0f : 0.0f );
 	gameListModel.filterSteamAccount = chkSteamAccount.bChecked;
 	EngFuncs::CvarSetValue( "ui_sb_steamaccount", chkSteamAccount.bChecked ? 1.0f : 0.0f );
-	gameListModel.filterHideRuRo = chkHideRuRo.bChecked;
-	EngFuncs::CvarSetValue( "ui_sb_hideruro", chkHideRuRo.bChecked ? 1.0f : 0.0f );
+	gameListModel.filterHideCountries = chkHideCountries.bChecked;
+	Q_strncpy( gameListModel.hideCountries, hideCountryList.Marks(), sizeof( gameListModel.hideCountries ));
+	EngFuncs::CvarSetString( "ui_sb_hidecountries", hideCountryList.Marks());
+	EngFuncs::CvarSetValue( "ui_sb_hideruro", chkHideCountries.bChecked ? 1.0f : 0.0f );
 	EngFuncs::CvarSetValue( "ui_sb_nopassword", chkNoPassword.bChecked ? 1.0f : 0.0f );
 	Q_strncpy( gameListModel.filterMapText, filterMapText.GetBuffer(), sizeof( gameListModel.filterMapText ));
 	Q_strncpy( gameListModel.filterNameText, filterNameText.GetBuffer(), sizeof( gameListModel.filterNameText ));
 	Q_strncpy( gameListModel.filterCountry, filterCountryList.GetValue(), sizeof( gameListModel.filterCountry ));
 	EngFuncs::CvarSetString( "ui_sb_country", filterCountryList.GetValue());
+	// written now: the choice is kept even if the game doesn't close normally
+	{
+		static char saved[816];
+		char now[816];
+		snprintf( now, sizeof( now ), "%d %d %s", chkHideBots.bChecked, chkHideCountries.bChecked, hideCountryList.Marks());
+		if( strcmp( saved, now )) EngFuncs::ClientCmd( false, "host_writeconfig\n" );
+		Q_strncpy( saved, now, sizeof( saved ));
+	}
 	UpdateSummary();
 	ApplyFilters();
 }
@@ -4302,7 +4371,7 @@ void CMenuServerBrowser::AddCurrentServer( void )
 
 void CMenuServerBrowser::UpdateSummary( void )
 {
-	static char buf[128];
+	static char buf[256];
 	// Steam shows the game filter first ("Counter-Strike; ...")
 	Q_strncpy( buf, gMenu.m_gameinfo.title, sizeof( buf ));
 	V_strncat( buf, "; ", sizeof( buf ));
@@ -4311,7 +4380,14 @@ void CMenuServerBrowser::UpdateSummary( void )
 	if( chkNoPassword.bChecked ) V_strncat( buf, "no password; ", sizeof( buf ));
 	if( chkSteamAccount.bChecked ) V_strncat( buf, "has Steam account; ", sizeof( buf ));
 	if( chkHideBots.bChecked && m_iSteamTab == 0 ) V_strncat( buf, "no bot servers; ", sizeof( buf ));
-	if( chkHideRuRo.bChecked ) V_strncat( buf, "no Russian/Romanian; ", sizeof( buf ));
+	if( chkHideCountries.bChecked && hideCountryList.Marks()[0] )
+	{
+		int n = ( strlen( hideCountryList.Marks()) + 1 ) / 3;
+		char t[48];
+		if( n > 4 ) snprintf( t, sizeof( t ), "%d countries hidden; ", n );
+		else snprintf( t, sizeof( t ), "%s hidden; ", hideCountryList.GetText());
+		V_strncat( buf, t, sizeof( buf ));
+	}
 	if( filterSecure.GetSelected() > 0 ) { V_strncat( buf, filterSecure.GetText(), sizeof( buf )); V_strncat( buf, "; ", sizeof( buf )); }
 	if( filterNameText.GetBuffer()[0] ) { V_strncat( buf, "\"", sizeof( buf )); V_strncat( buf, filterNameText.GetBuffer(), sizeof( buf )); V_strncat( buf, "\"; ", sizeof( buf )); }
 	if( filterMapText.GetBuffer()[0] ) { V_strncat( buf, filterMapText.GetBuffer(), sizeof( buf )); V_strncat( buf, "; ", sizeof( buf )); }
@@ -4346,6 +4422,41 @@ void CMenuServerBrowser::ToggleFilters( void )
 	LayoutList();
 }
 
+// The check boxes get the width of their longest text (Valve's column cut "Has associated Steam
+// account"): the lists next to them move left, and the Map / Name boxes get shorter if there is no gap
+void CMenuServerBrowser::FitFilterChecks( void )
+{
+	CMenuBaseItem *chk[] = { &chkNotFull, &chkNotEmpty, &chkNoPassword, &chkSteamAccount, &chkHideBots, &chkHideCountries };
+	CMenuBaseItem *lab[] = { &lFilterLatency, &lFilterSecure, &lFilterCountry };
+	CMenuBaseItem *cmb[] = { &filterPing, &filterSecure, &filterCountryList };
+	CMenuBaseItem *fld[] = { &tFilterGame, &filterMapText, &filterNameText };
+	float unit = SteamUI::S( 1000 ) / 1000.0f; // pixels in one unit of this layout
+	int need = 0, labW = 0;
+	for( size_t i = 0; i < V_ARRAYSIZE( chk ); i++ )
+		need = Q_max( need, (int)( SteamUI::TextWide( SteamUI::Font(), chk[i]->szName ) / unit ) + 32 ); // box, gaps
+	for( size_t i = 0; i < V_ARRAYSIZE( lab ); i++ )
+		labW = Q_max( labW, (int)( SteamUI::TextWide( SteamUI::Font(), lab[i]->szName ) / unit ) + 8 );
+	// "Hide countries" shares its row with its list
+	int hideW = (int)( SteamUI::TextWide( SteamUI::Font(), chkHideCountries.szName ) / unit ) + 32;
+	need = Q_max( need, hideW + 84 );
+	int extra = bound( 0, need - chkNotFull.size.w, 120 );
+	for( size_t i = 0; i < V_ARRAYSIZE( chk ); i++ ) { chk[i]->pos.x -= extra; chk[i]->size.w += extra; }
+	chkHideCountries.size.w = hideW;
+	hideCountryList.pos.x = chkHideCountries.pos.x + hideW;
+	hideCountryList.size.w = chkNotFull.size.w - hideW;
+	int over = 0;
+	for( size_t i = 0; i < V_ARRAYSIZE( cmb ); i++ )
+	{
+		cmb[i]->pos.x -= extra;
+		over = Q_max( over, lab[i]->pos.x + labW - cmb[i]->pos.x );
+	}
+	for( size_t i = 0; over > 0 && i < V_ARRAYSIZE( lab ); i++ )
+	{
+		lab[i]->pos.x -= over;
+		fld[i]->size.w = Q_max( 60, Q_min( fld[i]->size.w, lab[i]->pos.x - 8 - fld[i]->pos.x ));
+	}
+}
+
 void CMenuServerBrowser::LayoutList( void )
 {
 	bool show = m_bFiltersShown && !m_bNoQuery;
@@ -4364,6 +4475,7 @@ void CMenuServerBrowser::LayoutList( void )
 			if( b.pos.y > m_iPageY + 8 ) b.item->pos.y += dh;                          // under the list
 			if( b.pos.x + b.size.w / 2 > m_iPageX + m_iBasePageW / 2 ) b.item->pos.x += dw; // right-hand side
 		}
+		FitFilterChecks();
 	}
 	btnFilters.szName = m_bFiltersShown ? LF( "ServerBrowser_HideFilters", "Hide filters" ) : LF( "ServerBrowser_ChangeFilters", "Change filters" );
 	PlaceOnPage( gameList, "gamelist", 8, 80, 624, show ? 134 : 226, show );
@@ -4372,9 +4484,10 @@ void CMenuServerBrowser::LayoutList( void )
 	gameListModel.filterHideBots = chkHideBots.bChecked && m_iSteamTab == 0;
 	gameListModel.filterSteamAccount = chkSteamAccount.bChecked;
 	gameListModel.filterNoPassword = chkNoPassword.bChecked; // saved setting applies from the start
-	gameListModel.filterHideRuRo = chkHideRuRo.bChecked;
+	gameListModel.filterHideCountries = chkHideCountries.bChecked;
+	Q_strncpy( gameListModel.hideCountries, hideCountryList.Marks(), sizeof( gameListModel.hideCountries ));
 	chkHideBots.SetGrayed( m_iSteamTab != 0 ); // only the Internet list
-	CMenuBaseItem *f[] = { &chkHideRuRo, &chkHideBots, &chkSteamAccount, &lFilterGame, &tFilterGame, &lFilterMap, &filterMapText, &lFilterName, &filterNameText, &lFilterCountry, &filterCountryList, &lFilterLatency, &filterPing, &lFilterSecure, &filterSecure, &chkNotFull, &chkNotEmpty, &chkNoPassword };
+	CMenuBaseItem *f[] = { &chkHideCountries, &hideCountryList, &chkHideBots, &chkSteamAccount, &lFilterGame, &tFilterGame, &lFilterMap, &filterMapText, &lFilterName, &filterNameText, &lFilterCountry, &filterCountryList, &lFilterLatency, &filterPing, &lFilterSecure, &filterSecure, &chkNotFull, &chkNotEmpty, &chkNoPassword };
 	for( size_t i = 0; i < V_ARRAYSIZE( f ); i++ )
 		f[i]->SetVisibility( show );
 	lFilterProto.SetVisibility( false );
@@ -4496,6 +4609,7 @@ void CMenuServerBrowser::OnSteamTab( void )
 		if( hist && savedCol == -2 )
 		{
 			savedCol = gameList.GetSortingColumn(); savedAsc = gameList.IsAscend();
+			gameList.SetSecondSort( -1 );
 			gameList.SetSortingColumn( COLUMN_LASTPLAYED, false );
 		}
 		else if( !hist && savedCol != -2 )
@@ -4611,6 +4725,7 @@ void CMenuServerBrowser::Show()
 	gameListModel.Flush();
 	gameList.SetCurrentIndex( 0 );
 	gameList.bPicked = false;
+	gameList.SetSecondSort( -1 );
 	gameList.SetSortingColumn( COLUMN_PING );
 	joinGame->SetGrayed( true );
 	viewGameInfo->SetGrayed( true );

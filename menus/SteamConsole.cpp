@@ -368,6 +368,12 @@ void CConsoleHistory::Scroll( int rows )
 void CConsoleHistory::Draw()
 {
 	Sync();
+	if( m_bDragThumb ) // every frame: also while the pointer is past the pane's edge
+	{
+		if( !g_bCursorDown ) m_bDragThumb = false;
+		else if( m_Rows.Count() > VisibleRows())
+			m_iScroll = bound( 0, m_iDragScroll - ( uiStatic.cursorY - m_iDragY ) * m_Rows.Count() / Q_max( 1, m_scSize.h - S( 4 )), MaxScroll());
+	}
 	const int x = m_scPos.x, y = m_scPos.y, w = m_scSize.w, h = m_scSize.h;
 	Box( x, y, w, h, 0xFF2E3428, false ); // sunken, darker than the window
 
@@ -407,8 +413,8 @@ void CConsoleHistory::Draw()
 
 bool CConsoleHistory::KeyDown( int key )
 {
-	if( key == K_MWHEELUP ) { Scroll( 3 ); return true; }
-	if( key == K_MWHEELDOWN ) { Scroll( -3 ); return true; }
+	if( key == K_MWHEELUP ) { Scroll( WheelRows()); return true; }
+	if( key == K_MWHEELDOWN ) { Scroll( -WheelRows()); return true; }
 	if( key == K_PGUP ) { PageScroll( 1 ); return true; }
 	if( key == K_PGDN ) { PageScroll( -1 ); return true; }
 	if( UI::Key::IsLeftMouse( key ) && UI_CursorInRect( m_scPos, m_scSize ))
@@ -459,14 +465,6 @@ bool CConsoleHistory::MouseMove( int x, int y )
 		if( uiStatic.cursorY < m_scPos.y ) Scroll( 1 );
 		else if( uiStatic.cursorY > m_scPos.y + m_scSize.h ) Scroll( -1 );
 		m_iSelB = RowAt( bound( m_scPos.y, uiStatic.cursorY, m_scPos.y + m_scSize.h - 1 ));
-	}
-	if( m_bDragThumb && m_Rows.Count() > VisibleRows())
-	{
-		int track = Q_max( 1, m_scSize.h - S( 4 ));
-		int rowsPerPixel = 0;
-		(void)rowsPerPixel;
-		int delta = ( uiStatic.cursorY - m_iDragY ) * m_Rows.Count() / track;
-		m_iScroll = bound( 0, m_iDragScroll - delta, MaxScroll());
 	}
 	return CMenuBaseItem::MouseMove( x, y );
 }
@@ -777,7 +775,7 @@ bool CSteamConsole::KeyDown( int key )
 		return true;
 	if( sugg.Visible() && UI_CursorInRect( sugg.x, sugg.y, sugg.w, sugg.h ))
 	{
-		if( key == K_MWHEELUP || key == K_MWHEELDOWN ) { sugg.Scroll( key == K_MWHEELUP ? -3 : 3 ); return true; }
+		if( key == K_MWHEELUP || key == K_MWHEELDOWN ) { sugg.Scroll( key == K_MWHEELUP ? -WheelRows() : WheelRows()); return true; }
 		if( UI::Key::IsLeftMouse( key ))
 		{
 			int i = sugg.RowAtCursor();

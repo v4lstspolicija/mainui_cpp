@@ -40,7 +40,7 @@ public:
 	void Thumb( int &ty, int &th ) const
 	{
 		int bw = S( 18 ), track = m_scSize.h - 2 * bw, maxScroll = MaxScroll();
-		th = maxScroll > 0 ? Q_max( S( 14 ), track * size.h / Q_max( 1, iContentH )) : track;
+		th = maxScroll > 0 ? Q_max( S( 28 ), track * size.h / Q_max( 1, iContentH )) : track;
 		ty = m_scPos.y + bw + ( maxScroll > 0 ? ( track - th ) * m_iScroll / maxScroll : 0 );
 	}
 	Point GetPositionOffset() const override
@@ -51,6 +51,7 @@ public:
 	}
 	void Draw() override
 	{
+		UpdateDrag();
 		Box( m_scPos.x, m_scPos.y, m_scSize.w, m_scSize.h, ControlBG, false );
 		for( int i = 0; i < m_pItems.Count(); i++ )
 		{
@@ -73,8 +74,6 @@ public:
 		UI_FillRect( bx, m_scPos.y + bw, bw, m_scSize.h - 2 * bw, ControlDarkBG );
 		Box( bx, m_scPos.y + m_scSize.h - bw, bw, bw, ControlBG, true );
 		Arrow( bx + bw / 2, m_scPos.y + m_scSize.h - bw / 2, S( 8 ), false, DimText );
-		if( m_bDrag && !g_bCursorDown )
-			m_bDrag = false;
 		if( MaxScroll() > 0 )
 		{
 			int ty, th;
@@ -85,17 +84,7 @@ public:
 	bool MouseMove( int x, int y ) override
 	{
 		if( m_bDrag )
-		{
-			int ty, th;
-			Thumb( ty, th );
-			int range = m_scSize.h - 2 * S( 18 ) - th;
-			if( range > 0 )
-			{
-				m_iScroll = bound( 0, ( uiStatic.cursorY - m_iGrab - m_scPos.y - S( 18 )) * MaxScroll() / range, MaxScroll());
-				CalcItemsPositions();
-			}
-			return true;
-		}
+			return true; // (UpdateDrag, every frame)
 		if( !UI_CursorInRect( m_scPos.x, m_scPos.y, m_scSize.w - S( 18 ), m_scSize.h ))
 			return true; // keep focus on the page but don't hover hidden rows
 		return BaseClass::MouseMove( x, y );
@@ -104,7 +93,7 @@ public:
 	{
 		if( key == K_MWHEELUP || key == K_MWHEELDOWN )
 		{
-			ScrollBy( key == K_MWHEELUP ? -28 : 28 );
+			ScrollBy(( key == K_MWHEELUP ? -28 : 28 ) * WheelRows() / 3 );
 			return true;
 		}
 		if( UI::Key::IsLeftMouse( key ))
@@ -115,12 +104,12 @@ public:
 			if( UI_CursorInRect( bx, m_scPos.y + m_scSize.h - bw, bw, bw )) { ScrollBy( 28 ); return true; }
 			if( UI_CursorInRect( bx, m_scPos.y, bw, m_scSize.h ))
 			{
-				// Windows: drag the thumb, click above/below it to page
+				// drag the thumb; beside it, it jumps under the pointer and is held
 				int ty, th;
 				Thumb( ty, th );
-				if( uiStatic.cursorY < ty ) ScrollBy( -size.h + 30 );
-				else if( uiStatic.cursorY >= ty + th ) ScrollBy( size.h - 30 );
-				else { m_bDrag = true; m_iGrab = uiStatic.cursorY - ty; }
+				bool on = uiStatic.cursorY >= ty && uiStatic.cursorY < ty + th;
+				m_iGrab = on ? uiStatic.cursorY - ty : th / 2;
+				m_bDrag = MaxScroll() > 0;
 				return true;
 			}
 			if( !UI_CursorInRect( m_scPos, m_scSize ))
@@ -132,6 +121,19 @@ public:
 	{
 		if( UI::Key::IsLeftMouse( key ) && m_bDrag ) { m_bDrag = false; return true; }
 		return BaseClass::KeyUp( key );
+	}
+	// every frame: also while the pointer is past the page's edge (see CSteamList::UpdateDrag)
+	void UpdateDrag( void )
+	{
+		if( m_bDrag && !g_bCursorDown ) m_bDrag = false;
+		if( !m_bDrag ) return;
+		int ty, th;
+		Thumb( ty, th );
+		int range = m_scSize.h - 2 * S( 18 ) - th;
+		int to = range > 0 ? bound( 0, ( uiStatic.cursorY - m_iGrab - m_scPos.y - S( 18 )) * MaxScroll() / range, MaxScroll()) : 0;
+		if( to == m_iScroll ) return;
+		m_iScroll = to;
+		CalcItemsPositions();
 	}
 	void ScrollBy( int d )
 	{
