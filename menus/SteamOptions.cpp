@@ -1001,6 +1001,8 @@ void CSteamOptions::_Init()
 	language.AddItem( "Français", "french" );
 	language.AddItem( "Español", "spanish" );
 	language.AddItem( "Polski", "polish" );
+	language.AddItem( "Português (Brasil)", "brazilian" );
+	language.AddItem( "Română", "romanian" );
 	language.AddItem( "Türkçe", "turkish" );
 	language.AddItem( "Русский", "russian" );
 	language.AddItem( "Українська", "ukrainian" );
