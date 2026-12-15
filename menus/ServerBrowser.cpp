@@ -888,6 +888,11 @@ public:
 	void Draw() override;
 	void Show() override;
 	void Hide() override;
+	// closed by the player (X / Escape): the next open starts fresh (Internet tab, lowest ping first,
+	// a new list). Joining a server hides the window without this: coming back keeps everything
+	void OnClose() override { m_bFreshOpen = true; CSteamFrame::OnClose(); }
+	bool m_bFreshOpen = false;
+	void SaveTabView( void );
 	bool KeyUp( int key ) override;
 
 	void SetLANOnly( bool lanOnly )
@@ -1031,6 +1036,17 @@ public:
 	CUtlVector<favlist_entry_t> historyList;
 	int m_iLastRefreshTab;
 	CUtlVector<server_t> m_InternetServers[INTERNET_TAB_COUNT];
+	// per tab: when its list was loaded, whether the loading was cut short by leaving the tab, and the
+	// view the player left there (going to Favorites and back kept nothing: the list loaded again)
+	double m_flTabLoaded[INTERNET_TAB_COUNT] = {};
+	bool m_bTabPartial[INTERNET_TAB_COUNT] = {};
+	int m_iTabTop[INTERNET_TAB_COUNT] = {};
+	char m_szTabSel[INTERNET_TAB_COUNT][64] = {};
+	int m_iShownTab = -1;
+	// the rows as shown when the player left each tab (rows wait for their server's checks, which a
+	// refresh on another tab forgets: re-adding them left the list empty)
+	CUtlVector<server_t> m_TabRows[INTERNET_TAB_COUNT], m_TabSeen[INTERNET_TAB_COUNT];
+	CUtlVector<filterMap_t> m_TabMaps[INTERNET_TAB_COUNT];
 	CUtlVector<server_t> m_LanServers;
 private:
 	void _Init() override;
@@ -3244,7 +3260,11 @@ void CMenuServerBrowser::RefreshList()
 	{
 		m_iLastRefreshTab = tabSwitch.GetState();
 		if( m_iLastRefreshTab >= 0 && m_iLastRefreshTab < INTERNET_TAB_COUNT )
+		{
 			m_InternetServers[m_iLastRefreshTab].RemoveAll();
+			m_flTabLoaded[m_iLastRefreshTab] = EngFuncs::DoubleTime();
+			m_bTabPartial[m_iLastRefreshTab] = false;
+		}
 
 		s_QueryQueue.RemoveAll();
 		s_iQueryPos = 0;
@@ -3576,6 +3596,33 @@ void UI_ServerBrowser_ConnectTo( netadr_t adr )
 	UI_ConnectionProgress_MenuConnect( "" );
 }
 
+// (CUtlVector's = needs a default constructor, which server_t doesn't have)
+template<class T> static void CopyRows( CUtlVector<T> &to, const CUtlVector<T> &from )
+{
+	to.RemoveAll();
+	to.EnsureCapacity( from.Count());
+	FOR_EACH_VEC( from, i ) to.AddToTail( from[i] );
+}
+
+// the tab on screen: remember where the player was in it, its rows, and whether its list was still
+// loading (when leaving the tab or closing the window)
+void CMenuServerBrowser::SaveTabView( void )
+{
+	int oldTab = m_iShownTab;
+	if( oldTab < 0 || oldTab >= INTERNET_TAB_COUNT )
+		return;
+	m_iTabTop[oldTab] = gameList.GetTopItem();
+	m_szTabSel[oldTab][0] = 0;
+	int cur = gameList.GetCurrentIndex();
+	if( gameList.bPicked && gameListModel.servers.IsValidIndex( cur ))
+		Q_strncpy( m_szTabSel[oldTab], EngFuncs::NET_AdrToString( gameListModel.servers[cur].adr ), sizeof( m_szTabSel[oldTab] ));
+	if( m_iLastRefreshTab == oldTab && s_iQueryPos < s_QueryQueue.Count())
+		m_bTabPartial[oldTab] = true;
+	CopyRows( m_TabRows[oldTab], gameListModel.servers );
+	CopyRows( m_TabSeen[oldTab], gameListModel.seen );
+	CopyRows( m_TabMaps[oldTab], gameListModel.filterMaps );
+}
+
 void CMenuServerBrowser::OnTabSwitch()
 {
 	int idx = tabSwitch.GetState();
@@ -3591,11 +3638,38 @@ void CMenuServerBrowser::OnTabSwitch()
 		break;
 	}
 
+	SaveTabView();
 	ClearList();
 	// populate visible model from per-tab buffer so user sees cached results instantly
 	int newTab = tabSwitch.GetState();
 	if( newTab < 0 || newTab >= INTERNET_TAB_COUNT )
 		newTab = 0;  // Safety: default to Direct tab if invalid
+	m_iShownTab = newTab;
+	// a list that loaded completely in the last 10 minutes is shown as the player left it (order,
+	// place in the list, selected server); "Refresh" loads it again
+	if( m_TabRows[newTab].Count() && !m_bTabPartial[newTab] && m_flTabLoaded[newTab] > 0 &&
+		EngFuncs::DoubleTime() - m_flTabLoaded[newTab] < 600.0 )
+	{
+		CopyRows( gameListModel.servers, m_TabRows[newTab] );
+		CopyRows( gameListModel.seen, m_TabSeen[newTab] );
+		CopyRows( gameListModel.filterMaps, m_TabMaps[newTab] );
+		gameListModel.countsDirty = true;
+		gameListModel.Sort( gameListModel.SortColumn(), gameListModel.SortAscend());
+		gameListModel.Update();
+		if( m_szTabSel[newTab][0] )
+		{
+			FOR_EACH_VEC( gameListModel.servers, i )
+				if( !strcmp( EngFuncs::NET_AdrToString( gameListModel.servers[i].adr ), m_szTabSel[newTab] ))
+				{
+					gameList.SetCurrentIndexNoScroll( i );
+					gameList.bPicked = true;
+					break;
+				}
+		}
+		gameList.SetTopItem( m_iTabTop[newTab] );
+		OnChangeSelectedServer();
+		return;
+	}
 	for( int i = 0; i < m_InternetServers[newTab].Count(); ++i )
 	{
 		// re-add entries via model to apply filters and update UI controls
@@ -4962,6 +5036,14 @@ void CMenuServerBrowser::Show()
 	// lowest ping first only the first time: after that the list keeps the player's sort (most
 	// players, name...) when it opens again, e.g. after joining a server and coming back
 	static bool sortSet;
+	if( m_bFreshOpen )
+	{
+		// the player closed the window: start over (lowest ping first, Internet tab, a new list)
+		m_bFreshOpen = false;
+		sortSet = false;
+		if( m_iSteamTab != 4 ) m_iSteamTab = 0;
+		for( int t = 0; t < INTERNET_TAB_COUNT; t++ ) { m_flTabLoaded[t] = 0; m_TabRows[t].RemoveAll(); m_iTabTop[t] = 0; m_szTabSel[t][0] = 0; }
+	}
 	if( !sortSet )
 	{
 		sortSet = true;
@@ -4993,6 +5075,8 @@ void CMenuServerBrowser::SaveLists()
 void CMenuServerBrowser::Hide()
 {
 	SaveLists();
+	SaveTabView();
+	m_iShownTab = -1; // (Show empties the list before it picks the tab: nothing to save then)
 	if( m_iBaseW )
 	{
 		char sz[32] = "";
