@@ -129,6 +129,7 @@ static void FitLog( const char *in, int need, int avail )
 static const char *FitText( HFont f, const char *in, int avail, char *buf, size_t size )
 {
 	if( !in || !*in ) return in;
+	in = T( in ); // translated before it is cut to fit
 	int need = TextWide( f, in );
 	if( need <= avail ) return in;
 	FitLog( in, need, avail );
@@ -174,6 +175,7 @@ void Box( int x, int y, int w, int h, unsigned int fill, bool raised )
 void Text( HFont f, int x, int y, int w, int h, const char *s, unsigned int col, uint justify, bool wrap )
 {
 	if( !s || !*s ) return;
+	s = T( s ); // before it is fitted to the box
 	int tall = TallOf( f );
 	uint flags = ETF_FORCECOL;
 	char fit[1024];

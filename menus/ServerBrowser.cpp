@@ -4518,7 +4518,7 @@ void CMenuServerBrowser::CheckFriendsFile( void )
 		else if( incs > 0 )
 			snprintf( m_szFriendsEmpty, sizeof( m_szFriendsEmpty ), "%d of your friends %s in Counter-Strike, but not on a server right now.", incs, incs == 1 ? "is" : "are" );
 		else
-			snprintf( m_szFriendsEmpty, sizeof( m_szFriendsEmpty ), "None of your Steam friends is playing Counter-Strike on a server right now (%d online).", online );
+			snprintf( m_szFriendsEmpty, sizeof( m_szFriendsEmpty ), T( "None of your Steam friends is playing Counter-Strike on a server right now (%d online)." ), online );
 		if( friendsList.Count() && tabSwitch.GetState() == 1 )
 			QueryServerList( friendsList );
 	}

@@ -433,6 +433,8 @@ int CFontManager::GetTextHeightExt( HFont fontHandle, const char *text, int heig
 
 int CFontManager::GetTextWideScaled(HFont font, const char *text, const int height, int size)
 {
+	if( size < 0 )
+		text = T( text ); // as wide as it is drawn (UI_DrawString translates)
 	CBaseFont *pFont = GetIFontFromHandle( font );
 	if( pFont )
 	{

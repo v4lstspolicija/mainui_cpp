@@ -80,6 +80,37 @@ EMPTY_STRINGS_50, // 540..589
 EMPTY_STRINGS_10, // 590..599
 };
 
+bool g_bNoTranslate;
+static void Dictionary_Insert( const char *key, const char *value );
+
+const char *T( const char *szStr )
+{
+	if( !szStr || !szStr[0] || g_bNoTranslate || !hashed_cmds.Count())
+		return szStr;
+	// only texts with a letter in them (not numbers, pings, "...")
+	const char *p = szStr;
+	while( *p && !(( *p >= 'A' && *p <= 'Z' ) || ( *p >= 'a' && *p <= 'z' ))) p++;
+	if( !*p )
+		return szStr;
+	char key[2048];
+	key[0] = '@';
+	Q_strncpy( key + 1, szStr, sizeof( key ) - 1 );
+	int i = hashed_cmds.Find( key );
+	if( i != hashed_cmds.InvalidIndex() )
+		return hashed_cmds[i];
+	// ui_langlog 1: every text drawn without a translation, once, to the console (finding what to translate)
+	static cvar_t *log;
+	if( !log ) log = EngFuncs::CvarRegister( "ui_langlog", "0", 0 );
+	bool ascii = true;
+	for( const char *q = szStr; *q; q++ ) if( *q & 0x80 ) { ascii = false; break; }
+	if( log && log->value && ascii )
+	{
+		Dictionary_Insert( key, szStr ); // logged once: from now on it "has" one (itself)
+		Con_Printf( "[lang] %s\n", szStr );
+	}
+	return szStr;
+}
+
 const char *L( const char *szStr ) // L means Localize!
 {
 	if( szStr )
@@ -482,6 +513,11 @@ static void Localize_InitLanguage( const char *language )
 
 	// mod strings override default ones
 	Localize_AddToDictionary( gamedir,  language );
+
+	// this build's own texts (Options, the server browser, Extras...) in the language: ours, in
+	// <game>_<language>/resource/extras_<language>.txt
+	if( strcmp( language, "english" ))
+		Localize_AddToDictionary( "extras", language );
 }
 
 static void Localize_Init( void )

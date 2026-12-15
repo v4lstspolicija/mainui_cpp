@@ -82,7 +82,7 @@ void CMenuAudio::VibrateChanged()
 	if( oldVibrate != newVibrate )
 	{
 		char cmd[64];
-		snprintf( cmd, 64, "vibrate %f", newVibrate );
+		snprintf( cmd, 64, T( "vibrate %f" ), newVibrate );
 		EngFuncs::ClientCmd( false, cmd );
 		vibration.WriteCvar();
 		oldVibrate = newVibrate;

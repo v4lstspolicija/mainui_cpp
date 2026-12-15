@@ -294,7 +294,7 @@ void CMenuConnectionProgress::Frame( void )
 	{
 		Q_strncpy( m_szDl, dl, sizeof( m_szDl ));
 		if( strncasecmp( dl, "http://", 7 ) && strncasecmp( dl, "https://", 8 ))
-			snprintf( m_szDlShown, sizeof( m_szDlShown ), "Download address \"%s\" isn't a web address: files come from the game server", dl );
+			snprintf( m_szDlShown, sizeof( m_szDlShown ), T( "Download address \"%s\" isn't a web address: files come from the game server" ), dl );
 		else
 		{
 			// just the site (the whole address didn't fit and was cut); a click copies all of it
@@ -303,7 +303,7 @@ void CMenuConnectionProgress::Frame( void )
 			int n = (int)strcspn( h, "/:?" );
 			n = Q_min( n, (int)sizeof( host ) - 1 );
 			memcpy( host, h, n ); host[n] = 0;
-			snprintf( m_szDlShown, sizeof( m_szDlShown ), "Files download from %s (click to copy the address)", host );
+			snprintf( m_szDlShown, sizeof( m_szDlShown ), T( "Files download from %s (click to copy the address)" ), host );
 		}
 		if( WasInit( ) && m_iState != STATE_NONE )
 			VidInit();
@@ -345,7 +345,7 @@ void CMenuConnectionProgress::UpdateStage( void )
 	if( JoinVac() != m_bVac )
 		VidInit();
 	if( m_iState == STATE_DOWNLOAD )
-		snprintf( m_szStage, sizeof( m_szStage ), "Downloading the server's files: %d s   (joining %d s)%s", step, all, extra );
+		snprintf( m_szStage, sizeof( m_szStage ), T( "Downloading the server's files: %d s   (joining %d s)%s" ), step, all, extra );
 	else snprintf( m_szStage, sizeof( m_szStage ), "%s\nThis step %d s, joining %d s%s", m_szStageRaw, step, all, extra );
 
 	// how many lines at the label's width (word wrap like the label's): the window is made that tall,

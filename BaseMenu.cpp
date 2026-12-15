@@ -287,6 +287,7 @@ int UI_DrawString( HFont font, int x, int y, int w, int h,
 
 	if( !string || !string[0] )
 		return x;
+	string = T( string );
 
 	if( flags & ETF_SHADOW )
 	{

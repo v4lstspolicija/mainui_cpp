@@ -872,6 +872,7 @@ private:
 	CSteamCheck detailTex, devConsole, macFKeys, steamLogin, chatColors, buyModel, discord;
 	CSteamLabel lHudSection, lHudScale, lHudText, lDim, lOther;
 	CSteamCombo hudScale, hudColor;
+	CSteamCombo language; CSteamLabel lLanguage; // ui_language: the game restarts in it
 	CSteamSlider hudText, menuDim;
 	CSteamLabel lHudColor;
 	CSteamButton btnHudColor;
@@ -993,6 +994,21 @@ void CSteamOptions::_Init()
 	name.iMaxLength = 32;
 	Track( name );
 	Place( pMulti, name, 40, 52, 196, 24 );
+
+	// language: each name in its own language, so it can be found whatever the game is in now
+	LabelAt( pMulti, lLanguage, "Language", 281, 28, 181, 24 );
+	language.AddItem( "English", "english" );
+	language.AddItem( "Français", "french" );
+	language.AddItem( "Español", "spanish" );
+	language.AddItem( "Polski", "polish" );
+	language.AddItem( "Türkçe", "turkish" );
+	language.AddItem( "Русский", "russian" );
+	language.AddItem( "Українська", "ukrainian" );
+	language.AddItem( "简体中文", "schinese" );
+	language.AddItem( "繁體中文", "tchinese" );
+	language.LinkCvar( "ui_language" );
+	Track( language );
+	Place( pMulti, language, 281, 52, 181, 24 );
 
 	LabelAt( pMulti, lSpray, L( "GameUI_SpraypaintImage" ), 40, 94, 200, 24 );
 	Place( pMulti, logoImage, 40, 120, 64, 64 );
@@ -2113,6 +2129,8 @@ void CSteamOptions::Apply()
 	// wrote its own copy and the later one undid the other, so HD never got turned on. The changed one wins
 	const int hdOld = EngFuncs::GetCvarFloat( "fs_mount_hd" ) ? 1 : 0;
 	const int srcOld = (int)EngFuncs::GetCvarFloat( "ui_serverlist_src" );
+	char langOld[32];
+	Q_strncpy( langOld, EngFuncs::GetCvarString( "ui_language" ), sizeof( langOld ));
 
 	FOR_EACH_VEC( m_Editables, i )
 		m_Editables[i]->WriteCvar();
@@ -2198,6 +2216,12 @@ void CSteamOptions::Apply()
 		EngFuncs::CvarSetValue( "ui_reopen_video", 1 );
 		m_iOrigMode = mode;
 		m_iOrigFullscreen = fullscreen;
+		EngFuncs::ClientCmd( false, "host_writeconfig\nhost_restart\n" );
+	}
+	else if( stricmp( langOld, EngFuncs::GetCvarString( "ui_language" )) && EngFuncs::GetCvarFloat( "host_allow_restart" ) != 0.0f )
+	{
+		// the menu, the HUD and the game's messages read their texts at the start: in the new language
+		// after a restart (saved in vfs.cfg first), on the server the game was on
 		EngFuncs::ClientCmd( false, "host_writeconfig\nhost_restart\n" );
 	}
 	else if( mode != m_iOrigMode || fullscreen != m_iOrigFullscreen )
@@ -2330,7 +2354,7 @@ void CSteamOptions::StartGrab( int slot )
 	keysModel.iCaptureLine = line;
 	keysModel.iCaptureSlot = slot;
 	m_bCapturing = true;
-	snprintf( m_szKeyNote, sizeof( m_szKeyNote ), "Press the key or mouse button for %s (%s). Esc or a click elsewhere cancels.",
+	snprintf( m_szKeyNote, sizeof( m_szKeyNote ), T( "Press the key or mouse button for %s (%s). Esc or a click elsewhere cancels." ),
 		action, slot ? "alternate" : "key" );
 }
 
@@ -2369,7 +2393,7 @@ void CSteamOptions::DrawTip()
 		m_pTipItem = hover;
 		m_iTipSince = uiStatic.realTime;
 	}
-	const char *tip = hover ? TipFor( hover->CvarName()) : NULL;
+	const char *tip = hover ? T( TipFor( hover->CvarName())) : NULL; // translated before it is wrapped
 	if( !tip || uiStatic.realTime - m_iTipSince < 600 )
 		return;
 
@@ -2427,9 +2451,9 @@ bool CSteamOptions::OpenCvarMenu( bool open )
 	cvar_info_api_t *api = EngFuncs::textfuncs.pfnGetNativeObject ? (cvar_info_api_t *)EngFuncs::textfuncs.pfnGetNativeObject( "CvarInfoAPI" ) : NULL;
 	const char *def = api && api->version >= 1 ? api->Default( name ) : NULL;
 	snprintf( m_szCvarDefault, sizeof( m_szCvarDefault ), "%s", def ? def : "" );
-	snprintf( m_szCvarLine, sizeof( m_szCvarLine ), "Console: %s \"%s\"", name, EngFuncs::GetCvarString( name ));
+	snprintf( m_szCvarLine, sizeof( m_szCvarLine ), T( "Console: %s \"%s\"" ), name, EngFuncs::GetCvarString( name ));
 	if( def )
-		snprintf( m_szCvarReset, sizeof( m_szCvarReset ), "Back to the default (\"%.40s\")", def );
+		snprintf( m_szCvarReset, sizeof( m_szCvarReset ), T( "Back to the default (\"%.40s\")" ), def );
 	else
 		snprintf( m_szCvarReset, sizeof( m_szCvarReset ), "Back to the default" );
 	cvarMenu.Reset();

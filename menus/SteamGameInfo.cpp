@@ -401,15 +401,15 @@ void CSteamGameInfo::Draw()
 	static const char *dots[4] = { "", ".", "..", "..." };
 	const char *d = dots[(( uiStatic.realTime - m_iQueryStart ) / 350 ) & 3];
 	if( m_bPlayersPending )
-		snprintf( m_szPlayersEmpty, sizeof( m_szPlayersEmpty ), "Asking the server for its players%s", d );
+		snprintf( m_szPlayersEmpty, sizeof( m_szPlayersEmpty ), T( "Asking the server for its players%s" ), d );
 	if( m_bRulesPending )
-		snprintf( m_szRulesEmpty, sizeof( m_szRulesEmpty ), "Asking the server for its settings%s", d );
+		snprintf( m_szRulesEmpty, sizeof( m_szRulesEmpty ), T( "Asking the server for its settings%s" ), d );
 	if( m_bPingPending )
-		snprintf( m_szPing, sizeof( m_szPing ), "measuring%s", d );
+		snprintf( m_szPing, sizeof( m_szPing ), T( "measuring%s" ), d );
 	// auto-join: ask how many play every 3 seconds
 	if( autoJoin.bChecked )
 	{
-		snprintf( m_szAutoJoin, sizeof( m_szAutoJoin ), "Join as soon as a slot is free - waiting%s", d );
+		snprintf( m_szAutoJoin, sizeof( m_szAutoJoin ), T( "Join as soon as a slot is free - waiting%s" ), d );
 		if( uiStatic.realTime >= m_iNextRetry )
 		{
 			m_iNextRetry = uiStatic.realTime + 3000;
@@ -512,11 +512,11 @@ void CSteamGameInfo::PlayersResponse( net_response_t *resp )
 		char key[32];
 		gi_player_t p;
 
-		snprintf( key, sizeof( key ), "p%ifrags", i );
+		snprintf( key, sizeof( key ), T( "p%ifrags" ), i );
 		p.frags = atoi( Info_ValueForKey( s, key ));
-		snprintf( key, sizeof( key ), "p%itime", i );
+		snprintf( key, sizeof( key ), T( "p%itime" ), i );
 		p.seconds = atof( Info_ValueForKey( s, key ));
-		snprintf( key, sizeof( key ), "p%iname", i );
+		snprintf( key, sizeof( key ), T( "p%iname" ), i );
 		StripColors( p.name, Info_ValueForKey( s, key ), sizeof( p.name ));
 
 		snprintf( p.score, sizeof( p.score ), "%d", p.frags );
@@ -570,7 +570,7 @@ void CSteamGameInfo::RulesResponse( net_response_t *resp )
 		if( !next ) break;
 		p = next + 1;
 	}
-	snprintf( m_szRulesHeader, sizeof( m_szRulesHeader ), "Server rules (%d)", rulesModel.rules.Count());
+	snprintf( m_szRulesHeader, sizeof( m_szRulesHeader ), T( "Server rules (%d)" ), rulesModel.rules.Count());
 	ruleList.SetSortingColumn( CGameInfoRules::m_iCol, CGameInfoRules::m_bAscend );
 }
 

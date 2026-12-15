@@ -179,6 +179,15 @@ const char *L( const char *szStr ) __attribute__(( format_arg( 1 ))); // L means
 const char *L( const char *szStr ); // L means Localize!
 #endif
 void UI_FreeCustomStrings( void );
+// our own English texts in the player's language (resource/extras_<language>.txt, keys "@<English>");
+// the text itself when there is no translation. Called where text is drawn and measured, so every
+// built-in English text is translated without each place asking for it
+#if defined( __GNUC__ ) || defined( __clang__ )
+const char *T( const char *szStr ) __attribute__(( format_arg( 1 )));
+#else
+const char *T( const char *szStr );
+#endif
+extern bool g_bNoTranslate; // set while drawing text the player typed (fields)
 
 inline size_t Q_strncpy( char *dst, const char *src, size_t size )
 {
