@@ -195,7 +195,7 @@ public:
 class CConsoleHistory : public CMenuBaseItem
 {
 public:
-	CConsoleHistory() : m_iScroll( 0 ), m_iSerial( ~0u ), m_iWidth( -1 ), m_flNextSync( 0 ), m_bDragThumb( false ) {}
+	CConsoleHistory() : m_iScroll( 0 ), m_iSerial( ~0u ), m_iWidth( -1 ), m_flNextSync( 0 ), m_bDragThumb( false ), m_iThumbGrab( 0 ) {}
 
 	void Draw() override;
 	bool KeyDown( int key ) override;
@@ -228,7 +228,14 @@ private:
 	int m_iWidth;
 	double m_flNextSync;
 	bool m_bDragThumb;
-	int m_iDragY, m_iDragScroll;
+	int m_iThumbGrab; // where on the thumb the pointer holds it
+	// the scroll bar's thumb: its top and height (track from m_scPos.y + S( 2 ), h - S( 4 ) tall)
+	void Thumb( int &ty, int &th ) const
+	{
+		const int rows = VisibleRows(), track = m_scSize.h - S( 4 ), n = m_Rows.Count();
+		th = n > rows ? Q_max( S( 16 ), track * rows / n ) : track;
+		ty = m_scPos.y + S( 2 ) + ( n > rows ? ( track - th ) * ( n - rows - m_iScroll ) / Q_max( 1, n - rows ) : 0 );
+	}
 	int m_iSelA = -1, m_iSelB = -1;
 	bool m_bSelecting = false;
 	int RowAt( int y ) const
@@ -420,9 +427,16 @@ void CConsoleHistory::Draw()
 	Sync();
 	if( m_bDragThumb ) // every frame: also while the pointer is past the pane's edge
 	{
+		// the thumb stays under the pointer, where it was grabbed (also while new lines come in)
 		if( !g_bCursorDown ) m_bDragThumb = false;
 		else if( m_Rows.Count() > VisibleRows())
-			m_iScroll = bound( 0, m_iDragScroll - ( uiStatic.cursorY - m_iDragY ) * m_Rows.Count() / Q_max( 1, m_scSize.h - S( 4 )), MaxScroll());
+		{
+			int ty, th;
+			Thumb( ty, th );
+			const int n = m_Rows.Count(), rows = VisibleRows(), range = Q_max( 1, m_scSize.h - S( 4 ) - th );
+			int top = bound( 0, ( uiStatic.cursorY - m_iThumbGrab - m_scPos.y - S( 2 )) * ( n - rows ) / range, n - rows );
+			m_iScroll = n - rows - top;
+		}
 	}
 	const int x = m_scPos.x, y = m_scPos.y, w = m_scSize.w, h = m_scSize.h;
 	Box( x, y, w, h, 0xFF2E3428, false ); // sunken, darker than the window
@@ -476,10 +490,8 @@ void CConsoleHistory::Draw()
 	UI_FillRect( sbx, y + S( 2 ), sbw, h - S( 4 ), ControlBG );
 	if( m_Rows.Count() > rows )
 	{
-		int track = h - S( 4 );
-		int th = Q_max( S( 16 ), track * rows / m_Rows.Count());
-		int top = m_Rows.Count() - rows - m_iScroll; // first visible row
-		int ty = y + S( 2 ) + ( track - th ) * top / Q_max( 1, m_Rows.Count() - rows );
+		int ty, th;
+		Thumb( ty, th );
 		Box( sbx, ty, sbw, th, ControlDarkBG, true );
 	}
 }
@@ -495,9 +507,13 @@ bool CConsoleHistory::KeyDown( int key )
 		int sbw = S( 12 ), sbx = m_scPos.x + m_scSize.w - sbw - S( 2 );
 		if( uiStatic.cursorX >= sbx )
 		{
+			// on the thumb: held where it was grabbed; beside it: the thumb jumps under the pointer and
+			// is held there (like the lists' scroll bars)
+			int ty, th;
+			Thumb( ty, th );
+			const bool on = uiStatic.cursorY >= ty && uiStatic.cursorY < ty + th;
+			m_iThumbGrab = on ? uiStatic.cursorY - ty : th / 2;
 			m_bDragThumb = true;
-			m_iDragY = uiStatic.cursorY;
-			m_iDragScroll = m_iScroll;
 		}
 		else if( m_Rows.Count())
 		{

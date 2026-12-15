@@ -352,7 +352,8 @@ static void ByteSwapUTF16File( uint16_t *head, size_t len )
 		head[i] = Swap16( head[i] );
 }
 
-static void Localize_AddToDictionary( const char *name, const char *lang )
+// optional: a file the game may not have (mainui_, serverbrowser_, extras_): no message when missing
+static void Localize_AddToDictionary( const char *name, const char *lang, bool optional = false )
 {
 	char filename[64], token[4096];
 	char *pfile, *afile = nullptr, *pFileBuf;
@@ -365,7 +366,8 @@ static void Localize_AddToDictionary( const char *name, const char *lang )
 
 	if( !pFileBuf )
 	{
-		Con_Printf( "Localize_AddToDict( %s ): couldn't open file. Some strings will not be localized!.\n", filename );
+		if( !optional )
+			Con_Printf( "Localize_AddToDict( %s ): couldn't open file. Some strings will not be localized!.\n", filename );
 		return;
 	}
 
@@ -505,11 +507,11 @@ static void Localize_InitLanguage( const char *language )
 		Localize_AddToDictionary( "valve",  language );
 
 	// Steam server browser strings (resource/serverbrowser_<language>.txt), if present
-	Localize_AddToDictionary( "serverbrowser", language );
+	Localize_AddToDictionary( "serverbrowser", language, true );
 
 	// if gamedir isn't mainui, then load standard mainui strings
 	if( strcmp( gamedir, "mainui" ))
-		Localize_AddToDictionary( "mainui", language );
+		Localize_AddToDictionary( "mainui", language, true );
 
 	// mod strings override default ones
 	Localize_AddToDictionary( gamedir,  language );
@@ -517,7 +519,7 @@ static void Localize_InitLanguage( const char *language )
 	// this build's own texts (Options, the server browser, Extras...) in the language: ours, in
 	// <game>_<language>/resource/extras_<language>.txt
 	if( strcmp( language, "english" ))
-		Localize_AddToDictionary( "extras", language );
+		Localize_AddToDictionary( "extras", language, true );
 }
 
 static void Localize_Init( void )
