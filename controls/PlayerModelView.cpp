@@ -196,6 +196,7 @@ void CMenuPlayerModelView::Draw()
 
 		if( bDrawAsPlayer )
 			ent->curstate.body = 0; // reset body, so it will be changed by cl_himodels setting
+		ent->curstate.weaponmodel = weaponModel; // (the entity is shared by the menus)
 
 		if( uiStatic.enableAlphaFactor )
 		{

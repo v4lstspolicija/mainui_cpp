@@ -1284,6 +1284,8 @@ void UI_Init( void )
 	// register our cvars and commands
 	ui_showmodels = EngFuncs::CvarRegister( "ui_showmodels", "0", FCVAR_ARCHIVE );
 	ui_showclassmodels = EngFuncs::CvarRegister( "ui_class_model", "1", FCVAR_ARCHIVE ); // team select: 3D model (0 = the Windows picture)
+	EngFuncs::CvarRegister( "ui_buy_model", "1", FCVAR_ARCHIVE );
+	EngFuncs::CvarRegister( "_pw", "", FCVAR_ARCHIVE | FCVAR_USERINFO | FCVAR_PRIVILEGED ); // Options > Multiplayer: admin / VIP password // buy menu: the weapon in 3D, turning (0 = the pictures)
 	ui_show_window_stack = EngFuncs::CvarRegister( "ui_show_window_stack", "0", FCVAR_ARCHIVE );
 	ui_borderclip = EngFuncs::CvarRegister( "ui_borderclip", "0", FCVAR_ARCHIVE );
 	// Mac build: the launcher passes -console unless this is 0 (Options > Advanced)

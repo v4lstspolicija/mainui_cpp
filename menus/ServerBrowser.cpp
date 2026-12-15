@@ -56,74 +56,6 @@ public:
 	void SelectLast( bool ev = true ) { Select( Count() - 1, ev ); }
 	void MenuClose() {}
 };
-// right-click menu on the server list (Steam: Connect / View server info / Add to favorites)
-class CSteamContextMenu : public CSteamPopup
-{
-public:
-	CSteamContextMenu() { m_iCount = 0; m_iHover = -1; m_pOwner = NULL; }
-	// item-holder callbacks (VoidCb) run on pOwner->Parent(), so pOwner must be an item of the window
-	void SetOwner( CMenuBaseItem *pOwner ) { m_pOwner = pOwner; }
-	void Open( int x, int y )
-	{
-		// as wide as the longest item ("Blacklist every server on this IP" didn't fit in 190)
-		int w = S( 190 ), rh = S( 22 );
-		for( int i = 0; i < m_iCount; i++ )
-			w = Q_max( w, TextWide( Font(), m_Text[i] ) + S( 30 ));
-		m_Pos = Point( Q_min( x, ScreenWidth - w - 2 ), Q_min( y, ScreenHeight - rh * m_iCount - 4 ));
-		m_Size = Size( w, rh * m_iCount + 4 );
-		m_iRowH = rh;
-		m_iHover = -1;
-		g_pSteamPopup = this;
-	}
-	void Close() { if( g_pSteamPopup == this ) g_pSteamPopup = NULL; }
-	void Reset() { m_iCount = 0; }
-	void Add( const char *text, CEventCallback cb, bool enabled = true )
-	{
-		if( m_iCount >= 8 ) return;
-		m_Text[m_iCount] = text; m_Cb[m_iCount] = cb; m_bEnabled[m_iCount] = enabled; m_iCount++;
-	}
-	void DrawPopup() override
-	{
-		Box( m_Pos.x, m_Pos.y, m_Size.w, m_Size.h, ControlBG, true );
-		for( int i = 0; i < m_iCount; i++ )
-		{
-			int ry = m_Pos.y + 2 + i * m_iRowH;
-			bool hl = i == m_iHover && m_bEnabled[i];
-			if( hl ) UI_FillRect( m_Pos.x + 2, ry, m_Size.w - 4, m_iRowH, SelectionBG );
-			if( m_bEnabled[i] )
-				Text( Font(), m_Pos.x + S( 18 ), ry, m_Size.w - S( 20 ), m_iRowH, m_Text[i], hl ? BrightText : BaseText );
-			else
-				DisabledText( Font(), m_Pos.x + S( 18 ), ry, m_Size.w - S( 20 ), m_iRowH, m_Text[i] );
-		}
-	}
-	bool PopupMouseMove( int x, int y ) override
-	{
-		m_iHover = UI_CursorInRect( m_Pos, m_Size ) ? ( y - m_Pos.y - 2 ) / Q_max( 1, m_iRowH ) : -1;
-		return true;
-	}
-	bool PopupKey( int key, bool down ) override
-	{
-		if( key == K_ESCAPE ) { if( !down ) Close(); return true; }
-		if( !UI::Key::IsLeftMouse( key ) && !( key == K_MOUSE2 )) return true;
-		if( down ) return true;
-		int hit = UI_CursorInRect( m_Pos, m_Size ) ? ( uiStatic.cursorY - m_Pos.y - 2 ) / Q_max( 1, m_iRowH ) : -1;
-		Close();
-		if( hit >= 0 && hit < m_iCount && m_bEnabled[hit] && m_pOwner && m_pOwner->Parent() )
-		{
-			EngFuncs::PlayLocalSound( uiStatic.sounds[SND_LAUNCH] );
-			m_Cb[hit]( m_pOwner );
-		}
-		return true;
-	}
-private:
-	Point m_Pos; Size m_Size;
-	int m_iRowH, m_iCount, m_iHover;
-	CMenuBaseItem *m_pOwner;
-	const char *m_Text[8];
-	CEventCallback m_Cb[8];
-	bool m_bEnabled[8];
-};
-
 // localized string with English fallback (serverbrowser strings aren't in gameui_english)
 static const char *LF( const char *key, const char *fallback )
 {
@@ -308,9 +240,10 @@ struct server_t
 		return numcl == 0;
 	}
 
+	// bots leave when people join (bot_quota): a server "full" of bots has room
 	bool IsFull( ) const
 	{
-		return numcl >= maxcl;
+		return numcl - ( bots > 0 ? bots : 0 ) >= maxcl;
 	}
 
 	// One column's order. The icon columns: ascending = the servers with the icon first.

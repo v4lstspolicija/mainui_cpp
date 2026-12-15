@@ -21,11 +21,13 @@ static const int OPT_W = 532;
 static const int OPT_H = 444;
 static const int PAGE_X = 10;
 static const int PAGE_Y = 58;
-// the Custom tab's window: wider for the picture on the right, taller for its three groups
+// the Multiplayer and Custom tabs' window: wider for a third column (Multiplayer: the weapon in your
+// hands; Custom: the picture, kill messages and radar), taller for the crosshair's shape / Custom's groups
 static const int CUSTOM_EXTRA_W = 226;
-static const int CUSTOM_EXTRA_H = 70;
+static const int CUSTOM_EXTRA_H = 180;
 static const int CUSTOM_TAB = 7;
-static const int GAME_TAB = 8; // weapon, kill feed, radar, own crosshair: the same big window
+static const int MULTI_TAB = 0;
+static const int VIDEO_TAB = 4;
 
 // spray colors of the GoldSrc GameUI (OptionsSubMultiplayer)
 static const struct { const char *name; int r, g, b; } s_LogoColors[] =
@@ -238,7 +240,7 @@ public:
 	bool translucent;
 };
 
-// the Game tab's own crosshair (client xhair_*), drawn like the game draws it (sizes for a 480 high
+// the crosshair's own shape (client xhair_*), in the crosshair preview's place when it is on,, drawn like the game draws it (sizes for a 480 high
 // picture, here 2.25x: a 1080 screen)
 class COwnCrosshairPreview : public CMenuBaseItem
 {
@@ -249,7 +251,8 @@ public:
 		SceneBackground( m_scPos.x, m_scPos.y, m_scSize.w, m_scSize.h );
 		if( !on ) return;
 		int cx = m_scPos.x + m_scSize.w / 2, cy = m_scPos.y + m_scSize.h / 2;
-		float k = S( 100 ) / 100.0f * 2.25f;
+		// sizes of a 1080 screen (2.25x a 480 high one), smaller if it would not fit the box
+		float k = Q_min( S( 100 ) / 100.0f * 2.25f, ( Q_min( m_scSize.w, m_scSize.h ) / 2.0f - 2 ) / ( 4 + Q_max( 0.0f, gap ) + size + 1 ));
 		int gp = (int)rintf(( 4 + gap ) * k ), len = (int)rintf( size * k ), t = Q_max( 1, (int)rintf( thick * k ));
 		int l = cx - gp - t / 2, rt = l + 2 * gp + t, tp = cy - gp - t / 2, bt = tp + 2 * gp + t;
 		int x0 = cx - t / 2, y0 = cy - t / 2;
@@ -653,6 +656,14 @@ public:
 	void DefaultKeys();
 	void ShowDefaultsBox() { defaultsBox.Show(); }
 	void ShowListInfo() { listInfoBox.Show(); }
+	void ShowDiscordInfo() { discordInfoBox.Show(); }
+	// right-click on a setting: its console name and value, and back to the game's default
+	CSteamContextMenu cvarMenu;
+	CMenuEditable *m_pCvarItem = NULL;
+	char m_szCvarLine[160], m_szCvarReset[96], m_szCvarDefault[64];
+	bool OpenCvarMenu( bool open );
+	bool m_bCvarMenuDown = false;
+	void ResetCvarItem();
 	static void GotKey( int key );
 	void KeyRowClicked();
 	void FindChanged();
@@ -679,7 +690,7 @@ private:
 	CUtlVector<CMenuEditable *> m_Editables;
 
 	CSteamTabs tabs;
-	CSteamPage pMulti, pKeys, pMouse, pAudio, pVideo, pVoice, pLock, pAdv, pGame;
+	CSteamPage pMulti, pKeys, pMouse, pAudio, pVideo, pVoice, pLock, pAdv;
 	// lock (Windows' OptionsSubAdvanced: content lock, addons, original models, detail textures)
 	CSteamLabel lLockHead, lLockText, lLockPw, lLockStatus, lContentHead, lContentNote;
 	CSteamEntry lockPw;
@@ -750,7 +761,7 @@ private:
 
 	// advanced (Steam's "Lock" tab: content lock, add-ons folder and "original models" did nothing
 	// here or repeated the Multiplayer tab, so it holds the HUD and menu settings now)
-	CSteamCheck detailTex, devConsole, macFKeys, steamLogin;
+	CSteamCheck detailTex, devConsole, macFKeys, steamLogin, chatColors, buyModel, discord;
 	CSteamLabel lHudSection, lHudScale, lHudText, lDim, lOther;
 	CSteamCombo hudScale, hudColor;
 	CSteamSlider hudText, menuDim;
@@ -761,22 +772,33 @@ private:
 	// optional own Steam Web API key (cstrike/steam_api_key.txt, read by the launcher):
 	// empty = download the ready server list from the kit website
 	CSteamLabel lApiKey, lApiKeyNote;
-	CSteamEntry apiKey;
+	CSteamEntry apiKey, listUrl, adminPw;
+	CSteamLabel lAdminPw;
+	CSteamLabel lListUrl;
 	CSteamLabel lListSrc;
 	CSteamLabel lServers;
 	CMenuBitmap macArt;   // resource/mac.png: the picture of this Mac version (Custom page)
 	void FitToTab();      // the Custom page is bigger (room for the picture): the window follows the tab
 	CSteamButton btnKeyLink, btnListInfo;
-	CSteamMessageBox listInfoBox;
+	CSteamMessageBox listInfoBox, discordInfoBox;
+	CSteamEntry discordId;
+	CSteamLabel lDiscordId;
+	CSteamButton btnDiscordInfo;
 	CSteamCombo listSrc; // ui_serverlist_src
 
-	// game: how the weapon is held, kill feed, radar, own crosshair
-	CSteamLabel lWeapon, lVmFov, lVmX, lVmY, lVmZ, lBob, lFeed, lFeedLines, lRadar, lRadarZoom, lXhair, lXSize, lXGap, lXThick, lXNote;
+	// this client's own: weapon in your hands, crosshair shape (Multiplayer), kill feed, radar (Custom)
+	CSteamLabel lWeapon, lVmFov, lVmX, lVmY, lVmZ, lBob, lFeed, lFeedLines, lRadar, lRadarZoom, lRadarMap, lXSize, lXGap, lXThick;
 	CSteamSlider vmFov, vmX, vmY, vmZ, xSize, xGap, xThick;
-	CSteamCombo bobStyle, feedLines, radarZoom;
-	CSteamCheck feedInfo, feedOwn, radarNames, radarDeaths, xOn, xDot, xT, xPad, xDynamic;
+	CSteamCombo bobStyle, feedLines, radarZoom, radarMap, vmLag, msaa, zoomSmooth, corpses, minT, minCT;
+	CSteamCheck weather, minModels, perfPanel;
+	CSteamLabel lWorld, lCorpses, lMinT, lMinCT;
+	CSteamLabel lVmLag, lMsaa, lZoom;
+	CSteamCheck feedInfo, feedOwn, radarNames, radarHealth, radarDeaths, xOn, xDot, xT, xPad, xDynamic;
 	COwnCrosshairPreview xPreview;
-	CSteamButton btnGameReset;
+	CSteamButton btnGameReset, btnCodeCopy, btnCodePaste;
+	CSteamLabel lShare, lShareNote;
+	void CodeCopy();
+	void CodePaste();
 	void InitGamePage();
 	void UpdateOwnCrosshair();
 	void ResetGamePage();
@@ -816,9 +838,9 @@ void CSteamOptions::_Init()
 			s_pThis->tabs.Select( atoi( EngFuncs::CmdArgv( 1 )));
 	});
 
-	CSteamPage *pages[] = { &pMulti, &pKeys, &pMouse, &pAudio, &pVideo, &pVoice, &pLock, &pAdv, &pGame };
-	const char *names[] = { "GameUI_Multiplayer", "GameUI_Keyboard", "GameUI_Mouse", "GameUI_Audio", "GameUI_Video", "GameUI_Voice", "Lock", "Custom", "Game" };
-	for( int i = 0; i < 9; i++ )
+	CSteamPage *pages[] = { &pMulti, &pKeys, &pMouse, &pAudio, &pVideo, &pVoice, &pLock, &pAdv };
+	const char *names[] = { "GameUI_Multiplayer", "GameUI_Keyboard", "GameUI_Mouse", "GameUI_Audio", "GameUI_Video", "GameUI_Voice", "Lock", "Custom" };
+	for( int i = 0; i < 8; i++ )
 	{
 		pages[i]->SetRect( PAGE_X, PAGE_Y, OPT_W - PAGE_X * 2, OPT_H - PAGE_Y - 46 );
 		AddItem( *pages[i] );
@@ -947,13 +969,21 @@ void CSteamOptions::_Init()
 
 	btnAdvanced.szName = L( "GameUI_AdvancedEllipsis" );
 	btnAdvanced.onReleased = UI_SteamMPAdvanced_Menu;
-	Place( pMulti, btnAdvanced, 40, 260, 120, 24 );
+	Place( pMulti, btnAdvanced, 40, 268, 120, 24 );
 	// CS 1.6's high quality models are the HD pack (cstrike_hd); cl_himodels did nothing for CS models.
 	// The same setting as "Enable original models" on the Lock page, the other way round
 	hiModels.szName = Loc( "#GameUI_HDModels", "Enable HD models" ); // Steam CS 1.6 (cstrike_hd)
 	hiModels.LinkCvar( "fs_mount_hd" );
 	Track( hiModels );
-	Place( pMulti, hiModels, 190, 259, 300, 24 );
+	Place( pMulti, hiModels, 40, 300, 236, 24 );
+	// the password admin / VIP plugins read from your info (AMX Mod X: setinfo _pw), kept in your
+	// config; only servers you join see it
+	LabelAt( pMulti, lAdminPw, "Admin / VIP password", 40, 340, 200, 24 );
+	adminPw.bHideInput = true;
+	adminPw.iMaxLength = 32;
+	adminPw.LinkCvar( "_pw" );
+	Track( adminPw );
+	Place( pMulti, adminPw, 40, 364, 200, 24 );
 
 	// ---- Keyboard (OptionsSubKeyboard.res)
 	keyList.SetModel( &keysModel );
@@ -1123,6 +1153,15 @@ void CSteamOptions::_Init()
 	Place( pVideo, renderer, 140, 16, 180, 24 );
 	LabelAt( pVideo, lRes, L( "GameUI_Resolution" ), 40, 50, 90, 24 );
 	Place( pVideo, resolution, 140, 50, 180, 24 );
+	// multisample anti-aliasing (engine gl_msaa_samples, used from the next start)
+	LabelAt( pVideo, lMsaa, "Smoothing", 330, 50, 70, 24 );
+	msaa.AddItem( "Off", "0" );
+	msaa.AddItem( "2x", "2" );
+	msaa.AddItem( "4x", "4" );
+	msaa.AddItem( "8x", "8" );
+	msaa.LinkCvar( "gl_msaa_samples" );
+	Track( msaa );
+	Place( pVideo, msaa, 400, 50, 100, 24 );
 	// like Steam's: "Display mode" Normal / Widescreen picks which shape of resolutions the list above shows
 	// (Widescreen: every wider one, Mac screens included: a MacBook's 1470x956 is neither 16:9 nor 16:10)
 	LabelAt( pVideo, lDisplay, L( "GameUI_DisplayMode" ), 40, 84, 90, 24 );
@@ -1166,6 +1205,52 @@ void CSteamOptions::_Init()
 	gamma.LinkCvar( "gamma" );
 	Track( gamma );
 	Place( pVideo, gamma, 140, 283, 300, 36 );
+	// ---- the game world (client cvars that had no place in the menus)
+	{
+		const int gx = 520;
+		LabelAt( pVideo, lWorld, "In the game", gx, 16, 220, 24 );
+		weather.szName = "Weather (rain, snow)";
+		weather.LinkCvar( "cl_weather" );
+		Track( weather );
+		Place( pVideo, weather, gx, 44, 220, 24 );
+		LabelAt( pVideo, lCorpses, "Bodies stay", gx, 74, 90, 24 );
+		lCorpses.bSmall = true;
+		corpses.AddItem( "10 min (original)", "600" );
+		corpses.AddItem( "1 minute", "60" );
+		corpses.AddItem( "20 seconds", "20" );
+		corpses.AddItem( "A few seconds", "0" );
+		corpses.LinkCvar( "cl_corpsestay" );
+		Track( corpses );
+		Place( pVideo, corpses, gx + 90, 74, 130, 24 );
+		minModels.szName = "Everyone looks the same:";
+		minModels.LinkCvar( "cl_minmodels" );
+		Track( minModels );
+		Place( pVideo, minModels, gx, 108, 220, 24 );
+		LabelAt( pVideo, lMinT, "Terrorists", gx + 10, 136, 80, 24 );
+		lMinT.bSmall = true;
+		minT.AddItem( "Elite Crew", "1" );
+		minT.AddItem( "Guerilla", "5" );
+		minT.AddItem( "Arctic", "6" );
+		minT.AddItem( "Phoenix", "8" );
+		minT.AddItem( "Militia (CZ)", "11" );
+		minT.LinkCvar( "cl_min_t" );
+		Track( minT );
+		Place( pVideo, minT, gx + 90, 136, 130, 24 );
+		LabelAt( pVideo, lMinCT, "Counter-T.", gx + 10, 166, 80, 24 );
+		lMinCT.bSmall = true;
+		minCT.AddItem( "GIGN", "2" );
+		minCT.AddItem( "GSG-9", "4" );
+		minCT.AddItem( "SAS", "7" );
+		minCT.AddItem( "SEAL Team 6", "9" );
+		minCT.AddItem( "Spetsnaz (CZ)", "10" );
+		minCT.LinkCvar( "cl_min_ct" );
+		Track( minCT );
+		Place( pVideo, minCT, gx + 90, 166, 130, 24 );
+		perfPanel.szName = "FPS, ping and frame graph";
+		perfPanel.LinkCvar( "cl_perf" );
+		Track( perfPanel );
+		Place( pVideo, perfPanel, gx, 200, 220, 24 );
+	}
 	LabelAt( pVideo, lVidNote, L( "GameUI_VideoRestart" ), 40, 315, 450, 48, true );
 	lVidNote.bSmall = true;
 	lVidNote.color = DimText;
@@ -1263,36 +1348,51 @@ void CSteamOptions::_Init()
 	macFKeys.LinkCvar( "mac_fkeys" );
 	Track( macFKeys );
 	Place( pAdv, macFKeys, 40, 254, 440, 24 );
+	chatColors.szName = "Chat in the console in its colors (team, green)";
+	chatColors.LinkCvar( "con_chatcolors" );
+	Track( chatColors );
+	Place( pAdv, chatColors, 40, 276, 440, 24 );
+	buyModel.szName = "Buy menu: the weapons in 3D (drag to turn them)";
+	buyModel.LinkCvar( "ui_buy_model" );
+	Track( buyModel );
+	Place( pAdv, buyModel, 40, 298, 440, 24 );
 
 	// servers and Steam: the login, where the Internet list comes from, the own key
-	LabelAt( pAdv, lServers, "Servers and Steam", 30, 288, 300, 22 );
+	LabelAt( pAdv, lServers, "Servers and Steam", 30, 332, 300, 22 );
 	lServers.color = BrightText;
 	// real Steam login on Steam-protected servers (engine cl_ticket_generator "steam"): the
 	// launcher's steam_broker gets the tickets from the running Steam client
 	steamLogin.szName = "Log in to servers with my Steam account (Steam must be running)";
 	steamLogin.LinkCvar( "ui_steam_login" );
 	Track( steamLogin );
-	Place( pAdv, steamLogin, 40, 310, 440, 24 );
-	LabelAt( pAdv, lListSrc, "Server list from", 40, 340, 130, 24 );
+	Place( pAdv, steamLogin, 40, 354, 440, 24 );
+	LabelAt( pAdv, lListSrc, "Server list from", 40, 384, 130, 24 );
 	listSrc.AddItem( "Automatic (recommended)", "0" );
 	listSrc.AddItem( "Ready-made list (our server / GitHub)", "1" );
 	listSrc.AddItem( "Build my own (needs a key)", "2" );
+	listSrc.AddItem( "Tsarvar's master (NextClient's list)", "3" );
+	listSrc.AddItem( "From a web address (below)", "4" );
 	listSrc.LinkCvar( "ui_serverlist_src" );
 	Track( listSrc );
-	Place( pAdv, listSrc, 180, 340, 300, 24 );
-	LabelAt( pAdv, lApiKey, "Steam Web API key", 40, 370, 130, 24 );
+	Place( pAdv, listSrc, 180, 384, 300, 24 );
+	LabelAt( pAdv, lApiKey, "Steam Web API key", 40, 414, 130, 24 );
 	apiKey.bHideInput = true;
 	apiKey.iMaxLength = 64;
-	Place( pAdv, apiKey, 180, 370, 112, 24 );
+	Place( pAdv, apiKey, 180, 414, 112, 24 );
 	// where to get one, and what the list is (simple words)
 	btnKeyLink.szName = "Get a key";
 	SET_EVENT( btnKeyLink.onReleased, EngFuncs::ShellExecute( "https://steamcommunity.com/dev/apikey", NULL, false ));
-	Place( pAdv, btnKeyLink, 298, 370, 84, 24 );
+	Place( pAdv, btnKeyLink, 298, 414, 84, 24 );
 	btnListInfo.szName = "How it works";
 	btnListInfo.onReleased = VoidCb( &CSteamOptions::ShowListInfo );
-	Place( pAdv, btnListInfo, 388, 370, 92, 24 );
+	Place( pAdv, btnListInfo, 388, 414, 92, 24 );
+	// a list of its own from a web address (like NextClient's HTTP master): one ip:port per line,
+	// or JSON [{"address":"1.2.3.4:27015"}, ...]; kept in serverlist_url.txt
+	LabelAt( pAdv, lListUrl, "List web address", 40, 444, 130, 24 );
+	listUrl.iMaxLength = 200;
+	Place( pAdv, listUrl, 180, 444, 300, 24 );
 	listInfoBox.szTitle = "Server list";
-	listInfoBox.SetDialogSize( 540, 420 );
+	listInfoBox.SetDialogSize( 540, 540 );
 	listInfoBox.SetMessage(
 		"The Internet tab lists real Counter-Strike 1.6 servers.\n\n"
 		"Steam's own list is full of fakes - servers that pretend to have players, or the same "
@@ -1306,6 +1406,10 @@ void CSteamOptions::_Init()
 		"3. Build my own: your Mac asks Steam directly and strips the fakes itself, once a day. "
 		"Needs a free Steam Web API key - click \"Get a key\", sign in with Steam, type any name "
 		"(for example localhost), agree, and paste the key here.\n\n"
+		"4. Tsarvar's master: the list of the master server NextClient uses (ms.tsarvar.com), "
+		"fetched at every start, with the servers that show fake signs hidden.\n\n"
+		"5. From a web address: any list on the web - one ip:port per line, or the JSON NextClient's "
+		"masters send. Type the address in \"List web address\".\n\n"
 		"While you browse, the game also probes servers and hides any that still look fake. The "
 		"ticks below the list can also hide bot servers and the countries you choose.\n\n"
 		"If a download fails - our server and the GitHub mirror both unreachable, or no internet "
@@ -1339,84 +1443,104 @@ void CSteamOptions::_Init()
 
 // what NextClient-style clients let a player set up, all off / as the original until changed. The
 // sliders work at once: with a game running behind the menu the weapon moves while dragging
+// this client's own settings in the tabs they belong to: the weapon in your hands (Multiplayer, a
+// third column), the crosshair's shape (Multiplayer, under the crosshair), kill messages and the
+// radar (Custom, right of the HUD settings, under the picture)
 void CSteamOptions::InitGamePage()
 {
-	LabelAt( pGame, lWeapon, "Weapon in your hands", 30, 8, 300, 22 );
-	lWeapon.color = BrightText;
+	// ---- Multiplayer, third column: the weapon in your hands
+	const int wx = 500;
+	LabelAt( pMulti, lWeapon, "Weapon in your hands", wx, 94, 230, 24 );
 	struct { CSteamLabel &l; const char *text; CSteamSlider &s; const char *cvar; float mn, mx, snap; int ticks; } sl[] =
 	{
 		{ lVmFov, "Near / far", vmFov, "viewmodel_fov", 70, 110, 2, 5 },
 		{ lVmX, "Left / right", vmX, "viewmodel_offset_x", -5, 5, 0.5f, 11 },
-		{ lVmY, "Back / forward", vmY, "viewmodel_offset_y", -5, 5, 0.5f, 11 },
+		{ lVmY, "Back / fwd", vmY, "viewmodel_offset_y", -5, 5, 0.5f, 11 },
 		{ lVmZ, "Down / up", vmZ, "viewmodel_offset_z", -5, 5, 0.5f, 11 },
 	};
-	int y = 32;
+	int y = 120;
 	for( auto &e : sl )
 	{
-		LabelAt( pGame, e.l, e.text, 40, y, 110, 24 );
+		LabelAt( pMulti, e.l, e.text, wx, y, 80, 24 );
+		e.l.bSmall = true;
 		e.s.Setup( e.mn, e.mx, e.ticks );
 		e.s.flSnap = e.snap;
 		e.s.LinkCvar( e.cvar );
 		Track( e.s );
-		Place( pGame, e.s, 150, y, 220, 30 );
+		Place( pMulti, e.s, wx + 80, y - 4, 150, 30 );
 		y += 32;
 	}
-	LabelAt( pGame, lBob, "While walking", 40, y, 110, 24 );
+	LabelAt( pMulti, lBob, "Walking", wx, y, 80, 24 );
+	lBob.bSmall = true;
 	bobStyle.AddItem( "Swings (original)", "0" );
 	bobStyle.AddItem( "Side to side", "2" );
 	bobStyle.AddItem( "Steady", "1" );
 	bobStyle.LinkCvar( "cl_bobstyle" );
 	Track( bobStyle );
-	Place( pGame, bobStyle, 156, y, 208, 24 );
+	Place( pMulti, bobStyle, wx + 84, y, 146, 24 );
+	LabelAt( pMulti, lVmLag, "Turning", wx, y + 30, 80, 24 );
+	lVmLag.bSmall = true;
+	vmLag.AddItem( "Stays (original)", "0" );
+	vmLag.AddItem( "Sways a little", "1" );
+	vmLag.AddItem( "Sways more", "2" );
+	vmLag.LinkCvar( "viewmodel_lag" );
+	Track( vmLag );
+	Place( pMulti, vmLag, wx + 84, y + 30, 146, 24 );
+	LabelAt( pMulti, lZoom, "Zoom", wx, y + 60, 80, 24 );
+	lZoom.bSmall = true;
+	zoomSmooth.AddItem( "At once (original)", "0" );
+	zoomSmooth.AddItem( "Smooth (AUG, SG 552)", "0.25" );
+	zoomSmooth.LinkCvar( "zoom_smooth" );
+	Track( zoomSmooth );
+	Place( pMulti, zoomSmooth, wx + 84, y + 60, 146, 24 );
+	btnGameReset.szName = "As original";
+	btnGameReset.onReleased = VoidCb( &CSteamOptions::ResetGamePage );
+	Place( pMulti, btnGameReset, wx + 130, y + 94, 100, 24 );
 
-	LabelAt( pGame, lFeed, "Kill messages", 30, 200, 300, 22 );
-	lFeed.color = BrightText;
-	LabelAt( pGame, lFeedLines, "Lines at most", 40, 224, 110, 24 );
-	feedLines.AddItem( "4 (original)", "4" );
-	feedLines.AddItem( "6", "6" );
-	feedLines.AddItem( "8", "8" );
-	feedLines.AddItem( "10", "10" );
-	feedLines.LinkCvar( "hud_deathnotice_max" );
-	Track( feedLines );
-	Place( pGame, feedLines, 156, 224, 208, 24 );
-	feedOwn.szName = "Dark bar behind your own kills and deaths";
-	feedOwn.LinkCvar( "hud_deathnotice_own" );
-	Track( feedOwn );
-	Place( pGame, feedOwn, 40, 250, 340, 24 );
-	feedInfo.szName = "Who helped, and how (servers that send it)";
-	feedInfo.LinkCvar( "hud_deathnotice_info" );
-	Track( feedInfo );
-	Place( pGame, feedInfo, 40, 272, 340, 24 );
+	// your crosshair, weapon, radar, kill message and HUD settings as one code (engine settings_code)
+	LabelAt( pMulti, lShare, "Share these settings", wx, y + 128, 230, 24 );
+	btnCodeCopy.szName = "Copy my code";
+	btnCodeCopy.onReleased = VoidCb( &CSteamOptions::CodeCopy );
+	Place( pMulti, btnCodeCopy, wx, y + 154, 112, 24 );
+	btnCodePaste.szName = "Paste a code";
+	btnCodePaste.onReleased = VoidCb( &CSteamOptions::CodePaste );
+	Place( pMulti, btnCodePaste, wx + 118, y + 154, 112, 24 );
+	LabelAt( pMulti, lShareNote, "", wx, y + 180, 230, 40, true );
+	lShareNote.bSmall = true;
+	lShareNote.color = DimText;
 
-	LabelAt( pGame, lRadar, "Radar", 30, 306, 300, 22 );
-	lRadar.color = BrightText;
-	LabelAt( pGame, lRadarZoom, "Zoom", 40, 330, 110, 24 );
-	radarZoom.AddItem( "Original", "1" );
-	radarZoom.AddItem( "Closer (1.5x)", "1.5" );
-	radarZoom.AddItem( "Closest (2x)", "2" );
-	radarZoom.AddItem( "Wider (0.75x)", "0.75" );
-	radarZoom.LinkCvar( "cl_radar_zoom" );
-	Track( radarZoom );
-	Place( pGame, radarZoom, 156, 330, 208, 24 );
-	radarNames.szName = "Teammates' names";
-	radarNames.LinkCvar( "cl_radar_names" );
-	Track( radarNames );
-	Place( pGame, radarNames, 40, 356, 160, 24 );
-	radarDeaths.szName = "X where they fell";
-	radarDeaths.LinkCvar( "cl_radar_deaths" );
-	Track( radarDeaths );
-	Place( pGame, radarDeaths, 210, 356, 170, 24 );
-
-	// right column: the own crosshair
-	LabelAt( pGame, lXhair, "Your own crosshair", 410, 8, 300, 22 );
-	lXhair.color = BrightText;
+	// ---- Multiplayer, under the crosshair: its own shape (the same color and translucency)
+	xOn.szName = "My own shape:";
+	xOn.LinkCvar( "xhair_enable" );
+	xOn.onChanged = VoidCb( &CSteamOptions::UpdateOwnCrosshair );
+	Track( xOn );
+	Place( pMulti, xOn, 281, 214, 181, 24 );
+	Place( pMulti, xPreview, 281, 120, 64, 64 ); // in the original's place while it is on
+	struct { CSteamLabel &l; const char *text; CSteamSlider &s; const char *cvar; float mn, mx; } xs[] =
+	{
+		{ lXSize, "Length", xSize, "xhair_size", 1, 12 },
+		{ lXGap, "Gap", xGap, "xhair_gap", -4, 8 },
+		{ lXThick, "Thickness", xThick, "xhair_thick", 0, 4 },
+	};
+	y = 240;
+	for( auto &e : xs )
+	{
+		LabelAt( pMulti, e.l, e.text, 291, y, 62, 24 );
+		e.l.bSmall = true;
+		e.s.Setup( e.mn, e.mx, (int)( e.mx - e.mn ) + 1 );
+		e.s.flSnap = 0.5f;
+		e.s.LinkCvar( e.cvar );
+		e.s.onChanged = VoidCb( &CSteamOptions::UpdateOwnCrosshair );
+		Track( e.s );
+		Place( pMulti, e.s, 352, y - 4, 112, 30 );
+		y += 30;
+	}
 	struct { CSteamCheck &c; const char *text, *cvar; int x, y; } ck[] =
 	{
-		{ xOn, "Use it instead of the original one", "xhair_enable", 420, 32 },
-		{ xDot, "Dot in the middle", "xhair_dot", 420, 262 },
-		{ xT, "No top line (T)", "xhair_t", 570, 262 },
-		{ xPad, "Dark edges", "xhair_pad", 420, 284 },
-		{ xDynamic, "Opens when firing", "xhair_dynamic_scale", 570, 284 },
+		{ xDot, "Dot", "xhair_dot", 291, 332 },
+		{ xT, "T shape", "xhair_t", 376, 332 },
+		{ xPad, "Outline", "xhair_pad", 291, 356 },
+		{ xDynamic, "Opens", "xhair_dynamic_scale", 376, 356 },
 	};
 	for( auto &e : ck )
 	{
@@ -1424,34 +1548,115 @@ void CSteamOptions::InitGamePage()
 		e.c.LinkCvar( e.cvar );
 		e.c.onChanged = VoidCb( &CSteamOptions::UpdateOwnCrosshair );
 		Track( e.c );
-		Place( pGame, e.c, e.x, e.y, e.x == 420 ? ( &e.c == &xOn ? 300 : 146 ) : 160, 24 );
+		Place( pMulti, e.c, e.x, e.y, 86, 24 );
 	}
-	Place( pGame, xPreview, 420, 62, 290, 96 );
-	struct { CSteamLabel &l; const char *text; CSteamSlider &s; const char *cvar; float mn, mx; } xs[] =
-	{
-		{ lXSize, "Length", xSize, "xhair_size", 1, 12 },
-		{ lXGap, "Gap", xGap, "xhair_gap", -4, 8 },
-		{ lXThick, "Thickness", xThick, "xhair_thick", 0, 4 },
-	};
-	y = 166;
-	for( auto &e : xs )
-	{
-		LabelAt( pGame, e.l, e.text, 420, y, 80, 24 );
-		e.s.Setup( e.mn, e.mx, (int)( e.mx - e.mn ) + 1 );
-		e.s.flSnap = 0.5f;
-		e.s.LinkCvar( e.cvar );
-		e.s.onChanged = VoidCb( &CSteamOptions::UpdateOwnCrosshair );
-		Track( e.s );
-		Place( pGame, e.s, 500, y, 210, 30 );
-		y += 32;
-	}
-	LabelAt( pGame, lXNote, "Its color is the crosshair color of the Multiplayer tab.", 420, 310, 290, 24, true );
-	lXNote.bSmall = true;
-	lXNote.color = DimText;
 
-	btnGameReset.szName = "All as original";
-	btnGameReset.onReleased = VoidCb( &CSteamOptions::ResetGamePage );
-	Place( pGame, btnGameReset, 590, 356, 120, 24 );
+	// ---- Custom, right column under the picture: kill messages and the radar
+	const int cx = 512 - PAGE_X;
+	LabelAt( pAdv, lFeed, "Kill messages", cx - 10, 232, 230, 22 );
+	lFeed.color = BrightText;
+	LabelAt( pAdv, lFeedLines, "Lines at most", cx, 256, 100, 24 );
+	feedLines.AddItem( "4 (original)", "4" );
+	feedLines.AddItem( "6", "6" );
+	feedLines.AddItem( "8", "8" );
+	feedLines.AddItem( "10", "10" );
+	feedLines.LinkCvar( "hud_deathnotice_max" );
+	Track( feedLines );
+	Place( pAdv, feedLines, cx + 100, 256, 120, 24 );
+	feedOwn.szName = "Dark bar on your own";
+	feedOwn.LinkCvar( "hud_deathnotice_own" );
+	Track( feedOwn );
+	Place( pAdv, feedOwn, cx, 282, 220, 24 );
+	feedInfo.szName = "Who helped (if sent)";
+	feedInfo.LinkCvar( "hud_deathnotice_info" );
+	Track( feedInfo );
+	Place( pAdv, feedInfo, cx, 304, 220, 24 );
+
+	LabelAt( pAdv, lRadar, "Radar", cx - 10, 338, 230, 22 );
+	lRadar.color = BrightText;
+	LabelAt( pAdv, lRadarZoom, "Zoom", cx, 362, 60, 24 );
+	radarZoom.AddItem( "Original", "1" );
+	radarZoom.AddItem( "Closer (1.5x)", "1.5" );
+	radarZoom.AddItem( "Closest (2x)", "2" );
+	radarZoom.AddItem( "Wider (0.75x)", "0.75" );
+	radarZoom.LinkCvar( "cl_radar_zoom" );
+	Track( radarZoom );
+	Place( pAdv, radarZoom, cx + 60, 362, 160, 24 );
+	// the map under the dots, turning with you (client hud/radar_map.cpp): the overview picture of
+	// the map, or on maps without one the places you can walk, found as you play
+	LabelAt( pAdv, lRadarMap, "Map", cx, 390, 60, 24 );
+	radarMap.AddItem( "Off (original)", "0" );
+	radarMap.AddItem( "Map picture", "1" );
+	radarMap.AddItem( "Drawn by the game", "2" );
+	radarMap.LinkCvar( "cl_radar_map" );
+	Track( radarMap );
+	Place( pAdv, radarMap, cx + 60, 390, 160, 24 );
+	radarNames.szName = "Names";
+	radarNames.LinkCvar( "cl_radar_names" );
+	Track( radarNames );
+	Place( pAdv, radarNames, cx, 418, 70, 24 );
+	radarHealth.szName = "Health";
+	radarHealth.LinkCvar( "cl_radar_health" );
+	Track( radarHealth );
+	Place( pAdv, radarHealth, cx + 70, 418, 72, 24 );
+	radarDeaths.szName = "X fallen";
+	radarDeaths.LinkCvar( "cl_radar_deaths" );
+	Track( radarDeaths );
+	Place( pAdv, radarDeaths, cx + 142, 418, 84, 24 );
+
+	// Discord: the map and server you play on (engine cl_discord.c, the Discord app on this Mac)
+	discord.szName = "Show my game in Discord";
+	discord.LinkCvar( "cl_discord" );
+	Track( discord );
+	Place( pAdv, discord, cx - 10, 452, 236, 24 );
+	// the game shows in Discord only through an "application" someone made on Discord's site: none
+	// comes with the game, everyone can make their own (free, a minute) and put its number here
+	LabelAt( pAdv, lDiscordId, "App ID", cx, 480, 54, 24 );
+	lDiscordId.bSmall = true;
+	discordId.iMaxLength = 21;
+	discordId.LinkCvar( "discord_appid" );
+	Track( discordId );
+	Place( pAdv, discordId, cx + 54, 480, 112, 24 );
+	btnDiscordInfo.szName = "How?";
+	btnDiscordInfo.onReleased = VoidCb( &CSteamOptions::ShowDiscordInfo );
+	Place( pAdv, btnDiscordInfo, cx + 172, 480, 54, 24 );
+	discordInfoBox.szTitle = "Your game in Discord";
+	discordInfoBox.SetDialogSize( 520, 420 );
+	discordInfoBox.SetMessage(
+		"Discord shows a game only through an \"application\" made on its website. "
+		"None comes with this game: you make your own. It is free and takes a minute.\n\n"
+		"1. Open discord.com/developers/applications and log in.\n"
+		"2. Click \"New Application\" and name it Counter-Strike (your friends see "
+		"\"Playing Counter-Strike\").\n"
+		"3. Copy its Application ID (a long number) and paste it in the App ID box here.\n"
+		"4. Tick \"Show my game in Discord\" and press Apply. The Discord app must be running.\n\n"
+		"Discord then shows the map, the server's name, how many play and for how long. "
+		"Never the server's address. The ID is not secret: it only names the game." );
+	discordInfoBox.SetButtons( L( "GameUI_OK" ), NULL );
+	discordInfoBox.Link( this );
+}
+
+// the code is made and read by the engine (settings_code): copy = to the clipboard; paste = takes
+// the clipboard's code at once and shows the new values here
+void CSteamOptions::CodeCopy()
+{
+	Apply(); // the values on screen, not the last saved ones
+	EngFuncs::ClientCmd( true, "settings_code\n" );
+	lShareNote.SetText( "Copied. Send it to a friend: they paste it here." );
+}
+
+void CSteamOptions::CodePaste()
+{
+	char *clip = EngFuncs::GetClipboardData();
+	bool ok = clip && !strncasecmp( clip, "CS16-", 5 );
+	if( ok )
+	{
+		EngFuncs::ClientCmd( true, "settings_code paste\n" );
+		Reload();
+		UpdateCrosshairPreview();
+		Apply();
+	}
+	lShareNote.SetText( ok ? "Taken from the code." : "No code on the clipboard (it starts with CS16-)." );
 }
 
 void CSteamOptions::UpdateOwnCrosshair()
@@ -1461,30 +1666,31 @@ void CSteamOptions::UpdateOwnCrosshair()
 	xPreview.on = xOn.bChecked;
 	xPreview.size = xSize.flValue; xPreview.gap = xGap.flValue; xPreview.thick = xThick.flValue;
 	xPreview.dot = xDot.bChecked; xPreview.tshape = xT.bChecked; xPreview.pad = xPad.bChecked;
+	// one preview box: the original crosshair, or the own shape when that is on
+	if( xOn.bChecked ) { crossImage.Hide(); xPreview.Show(); }
+	else { xPreview.Hide(); crossImage.Show(); }
 }
 
 // the tab's items only; like any other change it is kept with OK / Apply and undone with Cancel
 void CSteamOptions::ResetGamePage()
 {
-	struct { CSteamSlider &s; float v; } sl[] = { { vmFov, 90 }, { vmX, 0 }, { vmY, 0 }, { vmZ, 0 }, { xSize, 4 }, { xGap, 0 }, { xThick, 0 } };
+	struct { CSteamSlider &s; float v; } sl[] = { { vmFov, 90 }, { vmX, 0 }, { vmY, 0 }, { vmZ, 0 } };
 	for( auto &e : sl ) { e.s.flValue = e.v; e.s.SetCvarValue( e.v ); }
-	CSteamCheck *ck[] = { &feedInfo, &feedOwn, &radarNames, &radarDeaths, &xOn, &xDot, &xT, &xPad, &xDynamic };
-	for( CSteamCheck *c : ck ) { c->bChecked = false; c->SetCvarValue( 0.0f ); }
 	bobStyle.SelectValue( "0" ); bobStyle.SetCvarString( "0" );
-	feedLines.SelectValue( "4" ); feedLines.SetCvarString( "4" );
-	radarZoom.SelectValue( "1" ); radarZoom.SetCvarString( "1" );
-	UpdateOwnCrosshair();
+	vmLag.SelectValue( "0" ); vmLag.SetCvarString( "0" );
+	zoomSmooth.SelectValue( "0" ); zoomSmooth.SetCvarString( "0" );
 }
 
 void CSteamOptions::FitToTab()
 {
-	bool custom = tabs.Selected() == CUSTOM_TAB || tabs.Selected() == GAME_TAB;
-	if( tabs.Selected() == GAME_TAB ) UpdateOwnCrosshair(); // the color may have changed on Multiplayer
-	int w = OPT_W + ( custom ? CUSTOM_EXTRA_W : 0 ), h = OPT_H + ( custom ? CUSTOM_EXTRA_H : 0 );
+	// Multiplayer and Custom: wider and taller; Video: wider (its "In the game" column)
+	bool custom = tabs.Selected() == CUSTOM_TAB || tabs.Selected() == MULTI_TAB;
+	bool wide = custom || tabs.Selected() == VIDEO_TAB;
+	int w = OPT_W + ( wide ? CUSTOM_EXTRA_W : 0 ), h = OPT_H + ( custom ? CUSTOM_EXTRA_H : 0 );
 	if( w == m_iW && h == m_iH ) return;
 	m_iW = w; m_iH = h;
 	tabs.SetRect( 8, 32, w - 16, h - 32 - 44 );
-	CSteamPage *pages[] = { &pMulti, &pKeys, &pMouse, &pAudio, &pVideo, &pVoice, &pLock, &pAdv, &pGame };
+	CSteamPage *pages[] = { &pMulti, &pKeys, &pMouse, &pAudio, &pVideo, &pVoice, &pLock, &pAdv };
 	for( CSteamPage *pg : pages ) pg->SetRect( PAGE_X, PAGE_Y, w - PAGE_X * 2, h - PAGE_Y - 46 );
 	btnOK.SetRect( w - 3 * 80 - 4, h - 36, 72, 24 );
 	btnCancel.SetRect( w - 2 * 80 - 4, h - 36, 72, 24 );
@@ -1511,6 +1717,16 @@ void CSteamOptions::Show()
 			EngFuncs::COM_FreeFile( f );
 		}
 		apiKey.SetBuffer( key );
+		char url[201] = "";
+		char *u = (char *)EngFuncs::COM_LoadFile( "serverlist_url.txt", &len );
+		if( u )
+		{
+			int n = 0;
+			for( int i = 0; i < len && n < 200 && u[i] > ' ' && u[i] < 127; i++ ) url[n++] = u[i];
+			url[n] = 0;
+			EngFuncs::COM_FreeFile( u );
+		}
+		listUrl.SetBuffer( url );
 	}
 
 	m_szKeyNote[0] = 0;
@@ -1745,6 +1961,7 @@ void CSteamOptions::UpdateCrosshairPreview()
 	crossImage.r = r; crossImage.g = g; crossImage.b = b;
 	crossImage.sizeIdx = bound( 0, crossSize.GetSelected(), 3 );
 	crossImage.translucent = crossTrans.bChecked;
+	UpdateOwnCrosshair(); // the same color
 }
 
 void CSteamOptions::UpdateLogoPreview()
@@ -1899,6 +2116,23 @@ void CSteamOptions::Apply()
 	}
 	else
 		EngFuncs::DeleteFile( "steam_api_key.txt" );
+	// the list's web address: http(s) only, no spaces or quotes (the launcher hands it to curl)
+	{
+		char url[202];
+		int m = 0;
+		for( const char *c = listUrl.GetBuffer(); *c && m < 200; c++ )
+			if( *c > ' ' && *c < 127 && *c != '"' && *c != '\'' && *c != '\\' && *c != '`' ) url[m++] = *c;
+		url[m] = 0;
+		if( m && strncasecmp( url, "http://", 7 ) && strncasecmp( url, "https://", 8 )) m = 0;
+		int olen = 0;
+		char *old = (char *)EngFuncs::COM_LoadFile( "serverlist_url.txt", &olen );
+		int k = 0;
+		if( old ) while( k < olen && old[k] > ' ' ) k++;
+		if( k != m || ( m && strncmp( old, url, m ))) changed = true;
+		if( old ) EngFuncs::COM_FreeFile( old );
+		if( m ) { url[m] = '\n'; EngFuncs::COM_SaveFile( "serverlist_url.txt", url, m + 1 ); }
+		else EngFuncs::DeleteFile( "serverlist_url.txt" );
+	}
 	if( changed )
 		EngFuncs::COM_SaveFile( "steam_list_refresh", "1\n", 2 );
 }
@@ -1975,8 +2209,58 @@ void CSteamOptions::StopCapture()
 	keysModel.iCaptureLine = -1;
 }
 
+struct cvar_info_api_t { int version; const char *(*Default)( const char *name ); const char *(*Desc)( const char *name ); };
+
+bool CSteamOptions::OpenCvarMenu( bool open )
+{
+	m_pCvarItem = NULL;
+	FOR_EACH_VEC( m_Editables, i )
+	{
+		CMenuEditable *e = m_Editables[i];
+		if( !e->IsVisible() || !e->CvarName() || !e->CvarName()[0] || !UI_CursorInRect( e->GetRenderPosition(), e->GetRenderSize()))
+			continue;
+		m_pCvarItem = e;
+		break;
+	}
+	if( !m_pCvarItem || !open )
+		return m_pCvarItem != NULL;
+	const char *name = m_pCvarItem->CvarName();
+	cvar_info_api_t *api = EngFuncs::textfuncs.pfnGetNativeObject ? (cvar_info_api_t *)EngFuncs::textfuncs.pfnGetNativeObject( "CvarInfoAPI" ) : NULL;
+	const char *def = api && api->version >= 1 ? api->Default( name ) : NULL;
+	snprintf( m_szCvarDefault, sizeof( m_szCvarDefault ), "%s", def ? def : "" );
+	snprintf( m_szCvarLine, sizeof( m_szCvarLine ), "Console: %s \"%s\"", name, EngFuncs::GetCvarString( name ));
+	if( def )
+		snprintf( m_szCvarReset, sizeof( m_szCvarReset ), "Back to the default (\"%.40s\")", def );
+	else
+		snprintf( m_szCvarReset, sizeof( m_szCvarReset ), "Back to the default" );
+	cvarMenu.Reset();
+	cvarMenu.Add( m_szCvarLine, CEventCallback(), false );
+	cvarMenu.Add( m_szCvarReset, VoidCb( &CSteamOptions::ResetCvarItem ), def != NULL && strcmp( def, EngFuncs::GetCvarString( name )));
+	cvarMenu.SetOwner( &btnGameReset );
+	cvarMenu.Open( uiStatic.cursorX, uiStatic.cursorY );
+	return true;
+}
+
+// like any change here: shown at once, saved with Apply / OK
+void CSteamOptions::ResetCvarItem()
+{
+	if( !m_pCvarItem )
+		return;
+	if( m_pCvarItem->CvarType() == CMenuEditable::CVAR_STRING )
+		m_pCvarItem->SetCvarString( m_szCvarDefault );
+	else
+		m_pCvarItem->SetCvarValue( atof( m_szCvarDefault ));
+	m_pCvarItem->UpdateEditable();
+	UpdateCrosshairPreview();
+}
+
 bool CSteamOptions::KeyDown( int key )
 {
+	if( !m_bCapturing && key == K_MOUSE2 )
+	{
+		m_bCvarMenuDown = OpenCvarMenu( false ); // opened when the button comes up (the popup takes clicks)
+		if( m_bCvarMenuDown ) return true;
+	}
 	if( !m_bCapturing )
 		return BaseClass::KeyDown( key );
 	int line = keysModel.iCaptureLine, slot = keysModel.iCaptureSlot;
@@ -2004,6 +2288,12 @@ bool CSteamOptions::KeyDown( int key )
 
 bool CSteamOptions::KeyUp( int key )
 {
+	if( key == K_MOUSE2 && m_bCvarMenuDown )
+	{
+		m_bCvarMenuDown = false;
+		OpenCvarMenu( true );
+		return true;
+	}
 	if( key == m_iSwallowUp )
 	{
 		m_iSwallowUp = -1;

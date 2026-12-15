@@ -19,6 +19,7 @@ GNU General Public License for more details.
 #include "utlstring.h"
 #include "ScrollView.h"
 #include "CheckBox.h"
+#include "PlayerModelView.h" // cl_entity_t, model_t
 
 struct BuyMenuWeaponInfo
 {
@@ -47,6 +48,153 @@ static const char *TranslateStringIfFound( const char *key )
 	const char *translated = L( key );
 	return translated == key ? NULL : translated;
 }
+
+
+// the weapon in 3D (its world model, models/w_*.mdl) in the picture's place, turning slowly; drag
+// it with the mouse to turn it yourself. ui_buy_model 0 = the pictures as before. Items without
+// a model of their own (night vision) keep the picture
+class CBuyMenuWeaponView : public CMenuBaseItem
+{
+public:
+	CBuyMenuWeaponView() { iFlags |= QMF_MOUSEONLY; eFocusAnimation = QM_NOFOCUSANIMATION; }
+	bool Load( const char *image )
+	{
+		static const struct { const char *image, *model; } models[] =
+		{
+			{ "glock18", "glock18" }, { "usp45", "usp" }, { "p228", "p228" }, { "deserteagle", "deagle" },
+			{ "elites", "elite" }, { "fiveseven", "fiveseven" }, { "m3", "m3" }, { "xm1014", "xm1014" },
+			{ "mac10", "mac10" }, { "tmp", "tmp" }, { "mp5", "mp5" }, { "ump45", "ump45" }, { "p90", "p90" },
+			{ "galil", "galil" }, { "famas", "famas" }, { "ak47", "ak47" }, { "m4a1", "m4a1" }, { "scout", "scout" },
+			{ "sg552", "sg552" }, { "aug", "aug" }, { "awp", "awp" }, { "g3sg1", "g3sg1" }, { "sg550", "sg550" },
+			{ "m249", "m249" }, { "kevlar", "kevlar" }, { "kevlar_helmet", "assault" }, { "flashbang", "flashbang" },
+			{ "hegrenade", "hegrenade" }, { "smokegrenade", "smokegrenade" }, { "defuser", "thighpack" },
+			{ "shield", "shield" },
+		};
+		model = NULL;
+		if( !EngFuncs::GetCvarFloat( "ui_buy_model" ))
+			return false;
+		for( const auto &m : models )
+		{
+			if( stricmp( m.image, image ))
+				continue;
+			ent = EngFuncs::GetPlayerModel();
+			if( !ent )
+				return false;
+			char path[64];
+			snprintf( path, sizeof( path ), "models/w_%s.mdl", m.model );
+			memset( &ent->curstate, 0, sizeof( ent->curstate ));
+			memset( &ent->latched, 0, sizeof( ent->latched ));
+			ent->model = NULL;
+			EngFuncs::SetModel( ent, path );
+			ent->curstate.weaponmodel = 0;
+			if( !ent->model )
+				return false;
+			model = ent->model;
+			ent->index = 0;
+			ent->player = false;
+			ent->curstate.number = 1;
+			ent->curstate.scale = 1.0f;
+			ent->curstate.framerate = 1.0f;
+			ent->curstate.effects |= EF_FULLBRIGHT;
+			ent->curstate.rendermode = kRenderNormal;
+			ent->curstate.renderamt = 255;
+			ent->curstate.animtime = gpGlobals->time;
+			yaw = 90.0f;
+			lastTime = uiStatic.realTime;
+			return true;
+		}
+		return false;
+	}
+	bool KeyDown( int key ) override
+	{
+		if( model && UI::Key::IsLeftMouse( key ) && UI_CursorInRect( m_scPos, m_scSize ))
+		{
+			dragging = true;
+			prevX = uiStatic.cursorX;
+			return true;
+		}
+		return CMenuBaseItem::KeyDown( key );
+	}
+	bool KeyUp( int key ) override
+	{
+		if( UI::Key::IsLeftMouse( key ))
+			dragging = false;
+		return CMenuBaseItem::KeyUp( key );
+	}
+	void Draw() override
+	{
+		UI_FillRect( m_scPos, m_scSize, PackRGBA( 0, 0, 0, 160 ));
+		UI_DrawRectangleExt( m_scPos, m_scSize, uiInputTextColor, 1 );
+		ent = EngFuncs::GetPlayerModel();
+		if( !model || !ent || ent->model != model || rendering )
+			return;
+
+		float dt = Q_max( 0, Q_min( uiStatic.realTime - lastTime, 100 )) / 1000.0f;
+		lastTime = uiStatic.realTime;
+		if( dragging )
+		{
+			yaw += ( uiStatic.cursorX - prevX ) / uiStatic.scaleX * 0.8f;
+			prevX = uiStatic.cursorX;
+		}
+		else yaw += dt * 24.0f;
+		yaw = fmodf( yaw, 360.0f );
+
+		ref_viewpass_t rvp;
+		memset( &rvp, 0, sizeof( rvp ));
+		rvp.viewport[0] = m_scPos.x; rvp.viewport[1] = m_scPos.y;
+		rvp.viewport[2] = m_scSize.w; rvp.viewport[3] = m_scSize.h;
+		rvp.fov_x = 30.0f;
+		float x = rvp.viewport[2] / tanf( rvp.fov_x * M_PI / 360.0f );
+		rvp.fov_y = atanf( rvp.viewport[3] / x ) * 360.0f / M_PI;
+		// a little from above
+		rvp.viewangles[0] = 12.0f;
+
+		// the world models stand upright with the barrel along x: yaw 90 is the side view
+		// (muzzle to the left); it turns like on a turntable
+		vec3_t ang = { 0.0f, yaw, 0.0f };
+		vec3_t fwd, right, up;
+		{
+			float sp = sinf( ang[0] * M_PI / 180 ), cp = cosf( ang[0] * M_PI / 180 );
+			float sy = sinf( ang[1] * M_PI / 180 ), cy = cosf( ang[1] * M_PI / 180 );
+			float sr = sinf( ang[2] * M_PI / 180 ), cr = cosf( ang[2] * M_PI / 180 );
+			fwd[0] = cp * cy; fwd[1] = cp * sy; fwd[2] = -sp;
+			right[0] = -sr * sp * cy + cr * sy; right[1] = -sr * sp * sy - cr * cy; right[2] = -sr * cp;
+			up[0] = cr * sp * cy + sr * sy; up[1] = cr * sp * sy - sr * cy; up[2] = cr * cp;
+		}
+		float c[3], size[3];
+		for( int i = 0; i < 3; i++ )
+		{
+			c[i] = ( model->mins[i] + model->maxs[i] ) * 0.5f;
+			size[i] = model->maxs[i] - model->mins[i];
+		}
+		// the longest side fills most of the box's width as it turns past side-on; the other
+		// sides fit the height
+		float longest = Q_max( size[0], Q_max( size[1], size[2] )), other = Q_min( size[0], Q_min( size[1], size[2] ));
+		float tx = tanf( rvp.fov_x * 0.5f * M_PI / 180.0f ), ty = tanf( rvp.fov_y * 0.5f * M_PI / 180.0f );
+		float dist = Q_max( 8.0f, Q_max( longest * 0.5f / tx * 1.12f, other * 0.5f / ty * 1.3f ));
+		// the camera looks down 12 degrees: the model's centre on that line
+		float target[3] = { dist * cosf( 12.0f * M_PI / 180 ), 0.0f, -dist * sinf( 12.0f * M_PI / 180 ) };
+		for( int i = 0; i < 3; i++ )
+		{
+			float rc = fwd[i] * c[0] - right[i] * c[1] + up[i] * c[2];
+			ent->origin[i] = ent->curstate.origin[i] = target[i] - rc;
+			ent->angles[i] = ent->curstate.angles[i] = ang[i];
+		}
+
+		EngFuncs::ClearScene();
+		rendering = true;
+		EngFuncs::CL_CreateVisibleEntity( ET_NORMAL, ent );
+		EngFuncs::RenderScene( &rvp );
+		rendering = false;
+	}
+	bool HasModel() const { return model != NULL; }
+private:
+	cl_entity_t *ent = NULL;
+	model_t *model = NULL;
+	float yaw = 90.0f;
+	int lastTime = 0, prevX = 0;
+	bool dragging = false, rendering = false;
+};
 
 class CClientBaseBuyMenu : public CClientWindow
 {
@@ -85,6 +233,11 @@ public:
 		bitmap.iStrokeWidth = 1;
 		bitmap.iFlags |= QMF_INACTIVE;
 		AddItem( bitmap );
+
+		weaponView.SetSize( 400, 200 );
+		weaponView.SetCoord( 400, 180 );
+		weaponView.Hide();
+		AddItem( weaponView );
 
 		int startH = 400;
 		Point pt( 400, startH );
@@ -269,6 +422,7 @@ public:
 	{
 		previewBackground.Hide();
 		bitmap.Hide();
+		weaponView.Hide();
 		priceLabel.Hide();
 		originLabel.Hide();
 		calibreLabel.Hide();
@@ -316,6 +470,7 @@ public:
 
 	CMenuBitmap previewBackground;
 	CMenuBitmap bitmap;
+	CBuyMenuWeaponView weaponView;
 	CMenuAction priceLabel, priceLabel_;
 	CMenuAction originLabel, originLabel_;
 	CMenuAction calibreLabel, calibreLabel_;
@@ -429,6 +584,13 @@ public:
 		imagePath.Format( "gfx/vgui/%s.tga", weapon->image );
 		bitmap.SetPicture( imagePath.String() );
 		bitmap.colorBase = uiColorWhite;
+		if( weaponView.Load( weapon->image ))
+		{
+			bitmap.Hide();
+			previewBackground.Hide();
+			weaponView.Show();
+		}
+		else weaponView.Hide();
 	}
 
 	void weaponPressedCb( void *pExtra )

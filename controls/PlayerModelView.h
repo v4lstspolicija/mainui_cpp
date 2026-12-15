@@ -43,6 +43,7 @@ public:
 
 	ref_viewpass_t refdef;
 	cl_entity_t *ent;
+	int weaponModel = 0; // model index of the gun in its hands (curstate.weaponmodel; 0: none)
 
 	bool bDrawAsPlayer;
 

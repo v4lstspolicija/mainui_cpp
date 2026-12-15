@@ -18,6 +18,24 @@ GNU General Public License for more details.
 #include "ClientWindow.h"
 #include "PlayerModelView.h"
 
+// the gun in the model's hands: the server precached the p_ models, so the engine knows their index
+// (Sys_GetNativeObject "ModelIndexAPI"); it follows the right hand in the menu's own pose
+struct model_index_api_t { int version; int (*ModelIndex)( const char *name ); };
+
+static void HoldWeapon( CMenuPlayerModelView &view, const char *weapon )
+{
+	view.weaponModel = 0;
+	cvar_t *on = EngFuncs::CvarRegister( "ui_class_weapon", "1", FCVAR_ARCHIVE );
+	if( !view.ent || ( on && !on->value ) || !EngFuncs::textfuncs.pfnGetNativeObject )
+		return;
+	model_index_api_t *api = (model_index_api_t *)EngFuncs::textfuncs.pfnGetNativeObject( "ModelIndexAPI" );
+	if( !api || api->version < 1 )
+		return;
+	view.weaponModel = api->ModelIndex( weapon );
+	if( !view.weaponModel )
+		return;
+}
+
 class CClientJoinClass : public CClientWindow
 {
 public:
@@ -158,6 +176,15 @@ private:
 				if( !player.ent->model )
 				{
 					showModel = false;
+				}
+				else
+				{
+					// holding the team's rifle, like in the game (ui_class_weapon 0: empty-handed)
+					bool ct = false;
+					for( int i = 0; i < TOTAL_CLASSES; i++ )
+						if( !strcmp( sz, classTable[i].modelCT )) ct = true;
+					if( !strcmp( sz, czeroClass.modelCT )) ct = true;
+					HoldWeapon( player, ct ? "models/p_m4a1.mdl" : "models/p_ak47.mdl" );
 				}
 			}
 			else

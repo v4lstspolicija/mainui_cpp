@@ -50,7 +50,28 @@ struct conrow_t
 	CUtlString text;
 	unsigned int color;
 	bool cont; // continues the row above (one console line wrapped to the pane)
+	// colors from ^1..^6 in the line (chat with con_chatcolors): from text offset at[i] on, col[i]
+	// (0: the row's own color). The text itself has no codes (copying, wrapping)
+	int nspan;
+	unsigned short at[12];
+	unsigned int col[12];
 };
+
+static unsigned int CodeColor( char c )
+{
+	switch( c )
+	{
+	case '1': return 0xFFFF5050; // red: terrorists
+	case '2': return 0xFF60FF60; // green
+	case '3': return 0xFFFFE060; // yellow
+	case '4': return 0xFF7090FF; // blue
+	case '5': return 0xFF70C8FF; // light blue: counter-terrorists
+	case '6': return 0xFFFF70FF; // magenta
+	default: return 0; // ^7 and others: the line's own color
+	}
+}
+
+struct conspan_t { int n; int at[12]; unsigned int col[12]; };
 
 void UI_CopyToClipboard( const char *text ); // ServerBrowser.cpp
 
@@ -199,7 +220,7 @@ private:
 	void Process( int from, int textW );
 	const char *m_pLastStart = NULL; // first engine piece of the last logical line
 	int m_iLastFirstRow = 0;         // its first display row
-	void AddWrapped( const char *line, unsigned int color, int textW );
+	void AddWrapped( const char *line, unsigned int color, int textW, const conspan_t *spans = NULL );
 
 	CUtlVector<conrow_t> m_Rows; // display rows, wrapped to the pane
 	int m_iScroll;               // rows up from the bottom
@@ -226,13 +247,13 @@ static unsigned int LineColor( const char *s )
 	return BaseText;
 }
 
-void CConsoleHistory::AddWrapped( const char *line, unsigned int color, int textW )
+void CConsoleHistory::AddWrapped( const char *line, unsigned int color, int textW, const conspan_t *spans )
 {
 	char buf[1024];
 	const char *p = line;
 	if( !*p )
 	{
-		conrow_t r; r.text = ""; r.color = color; r.cont = false;
+		conrow_t r; r.text = ""; r.color = color; r.cont = false; r.nspan = 0;
 		m_Rows.AddToTail( r );
 		return;
 	}
@@ -264,6 +285,21 @@ void CConsoleHistory::AddWrapped( const char *line, unsigned int color, int text
 		r.text.SetDirect( p, fit );
 		r.color = color;
 		r.cont = cont;
+		r.nspan = 0;
+		if( spans && spans->n )
+		{
+			// the color in force where this row starts, then the changes inside it
+			int start = p - line, end = start + fit;
+			unsigned int cur = 0;
+			for( int k = 0; k < spans->n && spans->at[k] <= start; k++ ) cur = spans->col[k];
+			if( cur ) { r.at[0] = 0; r.col[0] = cur; r.nspan = 1; }
+			for( int k = 0; k < spans->n && r.nspan < 12; k++ )
+				if( spans->at[k] > start && spans->at[k] < end )
+				{
+					r.at[r.nspan] = spans->at[k] - start;
+					r.col[r.nspan++] = spans->col[k];
+				}
+		}
 		cont = true;
 		m_Rows.AddToTail( r );
 		p += fit;
@@ -277,6 +313,8 @@ void CConsoleHistory::Process( int from, int textW )
 	con_window_api_t *api = ConApi();
 	int n = api->NumLines();
 	CUtlString line;
+	conspan_t spans;
+	spans.n = 0;
 	const char *lineStart = NULL;
 	int lineFirstRow = m_Rows.Count();
 	for( int i = from; i < n; i++ )
@@ -288,7 +326,18 @@ void CConsoleHistory::Process( int from, int textW )
 		int o = 0;
 		for( int k = 0; k < len && s[k] && o < (int)sizeof( tmp ) - 1; k++ )
 		{
-			if( s[k] == '^' && k + 1 < len && s[k + 1] >= '0' && s[k + 1] <= '9' ) { k++; continue; }
+			if( s[k] == '^' && k + 1 < len && s[k + 1] >= '0' && s[k + 1] <= '9' )
+			{
+				if( spans.n < 12 )
+				{
+					int at = line.Length() + o;
+					if( spans.n && spans.at[spans.n - 1] == at ) spans.n--; // ^7^1: the last one wins
+					spans.at[spans.n] = at;
+					spans.col[spans.n++] = CodeColor( s[k + 1] );
+				}
+				k++;
+				continue;
+			}
 			tmp[o++] = s[k] == '\t' ? ' ' : s[k];
 		}
 		tmp[o] = 0;
@@ -296,8 +345,9 @@ void CConsoleHistory::Process( int from, int textW )
 		if( wrapped && i < n - 1 ) continue; // the engine cut it at its own width: join it back
 		m_pLastStart = lineStart;
 		m_iLastFirstRow = lineFirstRow;
-		AddWrapped( line.String(), LineColor( line.String()), textW );
+		AddWrapped( line.String(), LineColor( line.String()), textW, &spans );
 		line = "";
+		spans.n = 0;
 		lineStart = NULL;
 	}
 }
@@ -393,7 +443,30 @@ void CConsoleHistory::Draw()
 		{
 			bool sel = HasSelection() && i >= Q_min( m_iSelA, m_iSelB ) && i <= Q_max( m_iSelA, m_iSelB );
 			if( sel ) UI_FillRect( x + S( 2 ), ry, w - S( 18 ), RowH(), SelectionBG );
-			Text( Font(), x + S( 6 ), ry, w - S( 22 ), RowH(), m_Rows[i].text.String(), sel ? BrightText : m_Rows[i].color );
+			const conrow_t &row = m_Rows[i];
+			if( sel || !row.nspan )
+				Text( Font(), x + S( 6 ), ry, w - S( 22 ), RowH(), row.text.String(), sel ? BrightText : row.color );
+			else
+			{
+				// in pieces, each in its color
+				const char *t = row.text.String();
+				int tl = strlen( t ), tx = x + S( 6 ), right = x + w - S( 16 );
+				int pos = 0;
+				unsigned int cur = row.color;
+				for( int k = 0; k <= row.nspan && pos < tl; k++ )
+				{
+					int end = k < row.nspan ? Q_min( (int)row.at[k], tl ) : tl;
+					if( end > pos && tx < right )
+					{
+						char piece[1024];
+						snprintf( piece, sizeof( piece ), "%.*s", end - pos, t + pos );
+						Text( Font(), tx, ry, right - tx, RowH(), piece, cur );
+						tx += TextWide( Font(), piece );
+						pos = end;
+					}
+					if( k < row.nspan ) cur = row.col[k] ? row.col[k] : row.color;
+				}
+			}
 		}
 		ry += RowH();
 	}

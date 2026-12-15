@@ -94,6 +94,22 @@ public:
 			}
 
 			entries.AddToTail( e );
+
+			// this client's own actions, after the game's "Drop weapon" (unless the list has them)
+			if( !stricmp( e.bind, "drop" ) && !strstr( afile, "\"inspect\"" ))
+			{
+				entry_t x = { 0 };
+				Q_strncpy( x.bind, "inspect", sizeof( x.bind ));
+				FormatLabel( "Inspect weapon", x.display, sizeof( x.display ));
+				if( m_view == VIEW_BINDINGS )
+				{
+					int keys[2];
+					LookupBoundKeys( x.bind, keys );
+					FormatKey( keys[0], x.first, sizeof( x.first ));
+					FormatKey( keys[1], x.second, sizeof( x.second ));
+				}
+				entries.AddToTail( x );
+			}
 		}
 
 		EngFuncs::COM_FreeFile( afile );
