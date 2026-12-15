@@ -657,6 +657,13 @@ public:
 	void ShowDefaultsBox() { defaultsBox.Show(); }
 	void ShowListInfo() { listInfoBox.Show(); }
 	void ShowDiscordInfo() { discordInfoBox.Show(); }
+	// ticking Steam login first warns about the account (VAC), like other unofficial clients do
+	void SteamLoginChanged() { if( steamLogin.bChecked ) steamWarnBox.Show(); }
+	void SteamLoginCancel()
+	{
+		steamLogin.bChecked = false;
+		EngFuncs::CvarSetValue( "ui_steam_login", 0.0f );
+	}
 	// right-click on a setting: its console name and value, and back to the game's default
 	CSteamContextMenu cvarMenu;
 	CMenuEditable *m_pCvarItem = NULL;
@@ -780,7 +787,7 @@ private:
 	CMenuBitmap macArt;   // resource/mac.png: the picture of this Mac version (Extras page)
 	void FitToTab();      // the Extras page is bigger (room for the picture): the window follows the tab
 	CSteamButton btnKeyLink, btnListInfo;
-	CSteamMessageBox listInfoBox, discordInfoBox;
+	CSteamMessageBox listInfoBox, discordInfoBox, steamWarnBox;
 	CSteamEntry discordId;
 	CSteamLabel lDiscordId;
 	CSteamButton btnDiscordInfo;
@@ -1368,6 +1375,21 @@ void CSteamOptions::_Init()
 	steamLogin.LinkCvar( "ui_steam_login" );
 	Track( steamLogin );
 	Place( pAdv, steamLogin, 40, 376, 440, 24 );
+	steamLogin.onChanged = VoidCb( &CSteamOptions::SteamLoginChanged );
+	steamWarnBox.szTitle = "Steam login: at your own risk";
+	steamWarnBox.SetDialogSize( 500, 260 );
+	steamWarnBox.SetMessage(
+		"This logs you in to servers with your real Steam account, so they see your own "
+		"Steam ID.\n\n"
+		"This game is not made or supported by Valve. Steam can see your account playing "
+		"Counter-Strike with a game that isn't Valve's, and that could get the account a VAC "
+		"ban - on every VAC-secured game it owns, for good. We know of no such ban, but nobody "
+		"can promise it won't happen.\n\n"
+		"If your Steam account matters to you, leave this off: most servers let you in "
+		"without it." );
+	steamWarnBox.SetButtons( "Turn it on", L( "GameUI_Cancel" ));
+	steamWarnBox.onNegative = VoidCb( &CSteamOptions::SteamLoginCancel );
+	steamWarnBox.Link( this );
 	LabelAt( pAdv, lListSrc, "Server list from", 40, 406, 130, 24 );
 	listSrc.AddItem( "Automatic (recommended)", "0" );
 	listSrc.AddItem( "Ready-made list (our server / GitHub)", "1" );
