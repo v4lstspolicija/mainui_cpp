@@ -20,6 +20,8 @@ void UI_ServerBrowser_ConnectTo( netadr_t adr ); // ServerBrowser.cpp
 
 static const int RULES_TALL = 150;	// added to Valve's 440 tall dialog for the rules list
 static const int DL_TALL = 24;		// and the "Downloads:" row (the server's sv_downloadurl)
+static const int AJ_TALL = 30;		// and "Join as soon as a slot is free" (like Steam's auto-retry)
+bool g_bJoinAnyway; // ServerBrowser.cpp: this join goes ahead even if the list says the server is full
 
 static void StripColors( char *dst, const char *src, size_t size )
 {
@@ -126,9 +128,10 @@ class CSteamGameInfo : public CSteamFrame
 {
 public:
 	typedef CSteamFrame BaseClass;
-	CSteamGameInfo() : BaseClass( "SteamGameInfo" ) { SetDialogSize( 416, 440 + RULES_TALL + DL_TALL ); }
+	CSteamGameInfo() : BaseClass( "SteamGameInfo" ) { SetDialogSize( 416, 440 + RULES_TALL + DL_TALL + AJ_TALL ); }
 
 	void Set( netadr_t adr, const char *name, const char *map, int players, int maxPlayers, int bots, float ping, int vac );
+	void SetAutoJoin( bool on ) { autoJoin.bChecked = on; m_iNextRetry = uiStatic.realTime + 3000; }
 	void Refresh();
 	void Hide() override;
 	void Draw() override;
@@ -156,6 +159,10 @@ private:
 	CGameInfoPlayers playersModel;
 	CGameInfoRules rulesModel;
 	CSteamButton join, refresh, close;
+	// auto-join: the server asked again every 3 seconds while ticked, joined when someone leaves
+	CSteamCheck autoJoin;
+	int m_iNextRetry;
+	char m_szAutoJoin[96];
 
 	char m_szTitle[160], m_szServer[128], m_szIP[64], m_szMap[64], m_szPlayers[32], m_szPing[32];
 	char m_szRulesHeader[64];
@@ -183,7 +190,7 @@ void CSteamGameInfo::_Init()
 	CSteamRes res;
 	res.Load( "servers/DialogGameInfo.res" );
 	int w = res.Wide( 416 ), h = res.Tall( 440 );
-	SetDialogSize( w, h + RULES_TALL + DL_TALL );
+	SetDialogSize( w, h + RULES_TALL + DL_TALL + AJ_TALL );
 
 	struct { CSteamLabel *label; const char *name; const char *token; const char *fallback; int y; } labels[] =
 	{
@@ -270,10 +277,17 @@ void CSteamGameInfo::_Init()
 		{
 			bx = b.x; by = 400; bw = 80; bh = 24;
 		}
-		b.button->SetRect( bx, by + RULES_TALL + DL_TALL, bw, bh );
+		b.button->SetRect( bx, by + RULES_TALL + DL_TALL + AJ_TALL, bw, bh );
+		if( b.button == &join )
+			autoJoin.SetRect( 20, by + RULES_TALL + DL_TALL, w - 40, 24 );
 		b.button->szName = res.Label( b.name, SteamL( b.token, b.fallback ));
 		AddItem( *b.button );
 	}
+	Q_strncpy( m_szAutoJoin, "Join as soon as a slot is free", sizeof( m_szAutoJoin ));
+	autoJoin.szName = m_szAutoJoin;
+	autoJoin.bChecked = false;
+	AddItem( autoJoin );
+	m_iNextRetry = 0;
 	join.bDefault = true;
 	join.onReleased = VoidCb( &CSteamGameInfo::Join );
 	refresh.onReleased = VoidCb( &CSteamGameInfo::Refresh );
@@ -392,11 +406,25 @@ void CSteamGameInfo::Draw()
 		snprintf( m_szRulesEmpty, sizeof( m_szRulesEmpty ), "Asking the server for its settings%s", d );
 	if( m_bPingPending )
 		snprintf( m_szPing, sizeof( m_szPing ), "measuring%s", d );
+	// auto-join: ask how many play every 3 seconds
+	if( autoJoin.bChecked )
+	{
+		snprintf( m_szAutoJoin, sizeof( m_szAutoJoin ), "Join as soon as a slot is free - waiting%s", d );
+		if( uiStatic.realTime >= m_iNextRetry )
+		{
+			m_iNextRetry = uiStatic.realTime + 3000;
+			EngFuncs::textfuncs.pNetAPI->CancelRequest( m_iDetailsCtx );
+			m_iDetailsCtx = EngFuncs::RandomLong( 0, 0x7fffffff );
+			EngFuncs::textfuncs.pNetAPI->SendRequest( m_iDetailsCtx, NETAPI_REQUEST_DETAILS, 0, 5.0, &m_adr, DetailsCb );
+		}
+	}
+	else Q_strncpy( m_szAutoJoin, "Join as soon as a slot is free", sizeof( m_szAutoJoin ));
 	BaseClass::Draw();
 }
 
 void CSteamGameInfo::Hide()
 {
+	autoJoin.bChecked = false; // closing the window stops waiting
 	EngFuncs::textfuncs.pNetAPI->CancelRequest( m_iPingCtx );
 	EngFuncs::textfuncs.pNetAPI->CancelRequest( m_iPlayersCtx );
 	EngFuncs::textfuncs.pNetAPI->CancelRequest( m_iRulesCtx );
@@ -409,7 +437,9 @@ void CSteamGameInfo::Join()
 {
 	netadr_t adr = m_adr;
 	Hide();
+	g_bJoinAnyway = true; // asked for here: try even if the list still says full
 	UI_ServerBrowser_ConnectTo( adr );
+	g_bJoinAnyway = false;
 }
 
 void CSteamGameInfo::PingResponse( net_response_t *resp )
@@ -442,6 +472,13 @@ void CSteamGameInfo::DetailsResponse( net_response_t *resp )
 		if( m_iBots > 0 )
 			snprintf( m_szPlayers, sizeof( m_szPlayers ), "%d / %d  (%d bots)", numcl, maxcl, m_iBots );
 		else snprintf( m_szPlayers, sizeof( m_szPlayers ), "%d / %d", numcl, maxcl );
+		// auto-join: a slot is free (bots leave when people join, so they don't count)
+		if( autoJoin.bChecked && maxcl > 0 && numcl - Q_max( m_iBots, 0 ) < maxcl )
+		{
+			EngFuncs::PlayLocalSound( uiStatic.sounds[SND_LAUNCH] );
+			Join();
+			return;
+		}
 		const char *fmt = SteamL( "#ServerBrowser_GameInfoWithNameTitle", "Game Info - %game%" );
 		const char *arg = strstr( fmt, "%game%" );
 		if( arg )
@@ -563,5 +600,14 @@ void UI_SteamGameInfo_Show( netadr_t adr, const char *name, const char *map, int
 	s_pGameInfo = menu_steamgameinfo;
 	menu_steamgameinfo->Show();	// runs _Init on first use
 	menu_steamgameinfo->Set( adr, name, map, players, maxPlayers, bots, ping, vac );
+	menu_steamgameinfo->SetAutoJoin( false );
 	menu_steamgameinfo->Refresh();
+}
+
+// joining a full server: its Game Info window, waiting with "Join as soon as a slot is free" ticked
+void UI_SteamGameInfo_WaitForSlot( netadr_t adr, const char *name, const char *map, int players, int maxPlayers, int bots, float ping, int vac )
+{
+	UI_SteamGameInfo_Show( adr, name, map, players, maxPlayers, bots, ping, vac );
+	if( menu_steamgameinfo )
+		menu_steamgameinfo->SetAutoJoin( true );
 }

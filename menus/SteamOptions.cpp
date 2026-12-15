@@ -638,6 +638,102 @@ public:
 };
 
 // ---------------------------------------------------------------------
+// Options tooltips: what a setting does, shown after the mouse rests on it (like Steam's own)
+static const struct { const char *cvar, *text; } s_Tips[] =
+{
+	{ "name", "The name other players see. Servers may add a number if someone already uses it." },
+	{ "_pw", "Sent only to the servers you join, for admin or VIP rights (setinfo _pw). Leave empty if you have none." },
+	{ "cl_crosshair_size", "How big the standard crosshair is. Auto picks by screen size." },
+	{ "cl_crosshair_color", "The standard crosshair's color." },
+	{ "cl_crosshair_translucent", "Draws the crosshair see-through, blended with the picture behind it." },
+	{ "xhair_enable", "Use your own crosshair shape below instead of the standard one." },
+	{ "xhair_size", "How long each line of your crosshair is." },
+	{ "xhair_gap", "How far the lines start from the middle." },
+	{ "xhair_thick", "How thick the lines are." },
+	{ "xhair_dot", "A dot in the middle." },
+	{ "xhair_t", "No top line (a T shape)." },
+	{ "xhair_pad", "A dark outline, easier to see on bright walls." },
+	{ "xhair_dynamic_scale", "The crosshair opens when you move and shoot, like the standard one." },
+	{ "viewmodel_fov", "How near or far your weapon looks in your hands." },
+	{ "viewmodel_offset_x", "Moves your weapon left or right." },
+	{ "viewmodel_offset_y", "Moves your weapon back or forward." },
+	{ "viewmodel_offset_z", "Moves your weapon down or up." },
+	{ "cl_bobstyle", "How the weapon sways while you walk." },
+	{ "viewmodel_lag", "The weapon trails a little behind when you turn." },
+	{ "zoom_smooth", "AUG and SG 552 zoom in smoothly instead of at once. Sniper scopes stay instant." },
+	{ "m_pitch", "Moving the mouse forward looks down instead of up." },
+	{ "look_filter", "Smooths the mouse by averaging two frames. Adds a little delay." },
+	{ "sv_aim", "Helps aim at enemies. Only in single player; servers decide for themselves." },
+	{ "m_rawinput", "Reads the mouse directly: the Mac's pointer speed and acceleration don't change your aim." },
+	{ "cl_low_latency", "Sends your moves 100 times a second, like Steam's CS (off: 72)." },
+	{ "sensitivity", "How far the view turns for each move of the mouse." },
+	{ "volume", "Volume of the game's sounds." },
+	{ "MP3Volume", "Volume of the music." },
+	{ "suitvolume", "Volume of the suit voice (Half-Life). Counter-Strike doesn't use it." },
+	{ "s_lerping", "Sound quality. High mixes the sounds more smoothly." },
+	{ "cl_radio_mute", "Silences radio messages (\"Fire in the hole\", the Z / X / C menus)." },
+	{ "gl_msaa_samples", "Smooths the jagged edges of objects. Higher looks better but costs FPS. Used from the next start." },
+	{ "fullscreen", "Play in a window instead of full screen." },
+	{ "r_adjust_fov", "On wide screens you see more at the sides instead of the picture being cut at the top and bottom." },
+	{ "gl_vsync", "Waits for the screen before showing each frame: no tearing, but FPS stops at the screen's rate (60 on most Macs)." },
+	{ "gl_texture_nearest", "Off smooths textures; on shows sharp, blocky pixels like old software mode." },
+	{ "r_high_quality", "Better lighting and textures. Uses more of the graphics card." },
+	{ "brightness", "Makes the whole picture brighter." },
+	{ "gamma", "Lifts dark areas without making bright ones brighter." },
+	{ "cl_weather", "Rain and snow on maps that have them." },
+	{ "cl_corpsestay", "How long dead bodies stay on the ground." },
+	{ "cl_minmodels", "Everyone on a team looks the same (the models picked below). Easier to see who is who." },
+	{ "cl_min_t", "The model every terrorist gets with the setting above." },
+	{ "cl_min_ct", "The model every counter-terrorist gets with the setting above." },
+	{ "voice_enable", "Hear other players' voices and talk with your microphone." },
+	{ "voice_boost", "Makes your microphone twice as loud." },
+	{ "voice_transmit_scale", "How loud your voice is for the others." },
+	{ "voice_scale", "How loud other players' voices are for you." },
+	{ "voice_duck", "While someone talks, the game's sounds go down to half so you hear them better." },
+	{ "hud_scale", "Size of the health, money and ammo numbers." },
+	{ "hud_color", "Color of the health, money, ammo and timer." },
+	{ "hud_ttf_size", "Size of the HUD text: chat, kill messages and names." },
+	{ "ui_ingame_dim", "How dark the game gets behind the menu while you play." },
+	{ "r_detailtextures", "Extra fine detail on walls and floors, where the map has it." },
+	{ "ui_mac_console", "The console opens with the key left of 1 (~ or \xc2\xa7)." },
+	{ "mac_fkeys", "While you play, F1-F12 are game keys. The Mac's volume and brightness keys then need fn (or Cmd)." },
+	{ "con_chatcolors", "Chat in the console shows team colors and green like in the game." },
+	{ "ui_buy_model", "The buy menu shows each weapon in 3D. Drag it with the mouse to turn it." },
+	{ "cl_perf", "A small panel under the radar with FPS, the slowest frame, ping and packet loss." },
+	{ "ui_steam_login", "Servers see your real Steam ID. Steam must be running. At your own risk: see the warning." },
+	{ "ui_serverlist_src", "Where the Internet tab's server list comes from. See \"How it works\"." },
+	{ "hud_deathnotice_max", "How many kill messages show at once." },
+	{ "hud_deathnotice_own", "Your own kills and deaths get a dark bar so you spot them." },
+	{ "hud_deathnotice_info", "Shows who helped with a kill, when the server sends it." },
+	{ "cl_radar_zoom", "How much of the map the radar shows." },
+	{ "cl_radar_map", "What the radar shows under the dots: nothing, the map's overview picture, or a map drawn by the game." },
+	{ "cl_radar_names", "Teammates' names next to their dots." },
+	{ "cl_radar_health", "A small health bar under each teammate's dot, when the server sends it." },
+	{ "cl_radar_deaths", "An X where a teammate died." },
+	{ "cl_discord", "Discord shows your map, server and its address, so friends can join you. Needs an App ID (see How?)." },
+	{ "discord_appid", "The Application ID of your Discord application. See How?" },
+	{ "fs_mount_addon", "Loads custom content from the cstrike_addon folder." },
+	{ "fs_mount_hd", "The HD models (cstrike_hd) or the original ones." },
+};
+
+// on the tab that is showing: a hidden tab's items still say they are visible
+static bool ShownNow( CMenuBaseItem *e )
+{
+	for( CMenuBaseItem *p = e; p; p = p->Parent())
+		if( !p->IsVisible())
+			return false;
+	return true;
+}
+
+static const char *TipFor( const char *cvar )
+{
+	if( !cvar ) return NULL;
+	for( const auto &t : s_Tips )
+		if( !strcmp( t.cvar, cvar ))
+			return t.text;
+	return NULL;
+}
+
 class CSteamOptions : public CSteamFrame
 {
 public:
@@ -683,6 +779,11 @@ public:
 	void KeyRowChanged() { StopCapture(); SyncKeyCombos(); }
 	bool KeyDown( int key ) override;
 	bool KeyUp( int key ) override;
+	void Draw() override;
+	// tooltip: the setting under the mouse and since when
+	CMenuEditable *m_pTipItem = NULL;
+	int m_iTipSince = 0;
+	void DrawTip();
 
 	void UpdateCrosshairPreview();
 	void UpdateLogoPreview();
@@ -760,7 +861,7 @@ private:
 	CSteamSlider brightness, gamma;
 
 	// voice
-	CSteamCheck voiceEnable, micBoost;
+	CSteamCheck voiceEnable, micBoost, voiceDuck;
 	CSteamLabel lTransmit, lReceive, lMilesVoice;
 	CSteamSlider voiceTransmit, voiceReceive;
 	CSteamButton btnTestMic;
@@ -1292,6 +1393,11 @@ void CSteamOptions::_Init()
 	LabelAt( pVoice, lMilesVoice, L( "GameUI_Miles_Voice" ), 43, 296, 400, 48, true );
 	lMilesVoice.bSmall = true;
 	lMilesVoice.color = DimText;
+	// engine voice_duck: the game's sounds at half while another player talks (s_mix.c)
+	voiceDuck.szName = "Turn the game down while someone talks";
+	voiceDuck.LinkCvar( "voice_duck" );
+	Track( voiceDuck );
+	Place( pVoice, voiceDuck, 33, 350, 400, 28 );
 
 	// ---- Extras: settings of this Mac build (was Steam's "Lock" content-lock tab)
 	LabelAt( pAdv, lHudSection, "HUD and menus", 30, 8, 300, 22 );
@@ -2236,13 +2342,81 @@ void CSteamOptions::StopCapture()
 
 struct cvar_info_api_t { int version; const char *(*Default)( const char *name ); const char *(*Desc)( const char *name ); };
 
+void CSteamOptions::Draw()
+{
+	BaseClass::Draw();
+	DrawTip();
+}
+
+// the setting's tooltip after the mouse has rested on it 0.6 s (wrapped, kept on the screen)
+void CSteamOptions::DrawTip()
+{
+	CMenuEditable *hover = NULL;
+	if( !g_pSteamPopup && !g_bCursorDown ) // no list or right-click menu open
+	{
+		FOR_EACH_VEC( m_Editables, i )
+		{
+			CMenuEditable *e = m_Editables[i];
+			if( ShownNow( e ) && e->CvarName() && UI_CursorInRect( e->GetRenderPosition(), e->GetRenderSize()))
+			{
+				hover = e;
+				break;
+			}
+		}
+	}
+	if( hover != m_pTipItem )
+	{
+		m_pTipItem = hover;
+		m_iTipSince = uiStatic.realTime;
+	}
+	const char *tip = hover ? TipFor( hover->CvarName()) : NULL;
+	if( !tip || uiStatic.realTime - m_iTipSince < 600 )
+		return;
+
+	// words into lines of at most maxw
+	HFont f = SmallFont();
+	const int maxw = S( 300 ), lineh = S( 16 );
+	char lines[8][256];
+	int n = 0, widest = 0;
+	lines[0][0] = 0;
+	for( const char *p = tip; *p && n < 8; )
+	{
+		while( *p == ' ' ) p++;
+		const char *w = p;
+		while( *p && *p != ' ' ) p++;
+		char word[128];
+		int wl = Q_min( (int)( p - w ), (int)sizeof( word ) - 1 );
+		memcpy( word, w, wl ); word[wl] = 0;
+		if( !wl ) break;
+		char test[256];
+		snprintf( test, sizeof( test ), "%s%s%s", lines[n], lines[n][0] ? " " : "", word );
+		if( lines[n][0] && TextWide( f, test ) > maxw )
+		{
+			if( ++n >= 8 ) break;
+			Q_strncpy( lines[n], word, sizeof( lines[n] ));
+		}
+		else Q_strncpy( lines[n], test, sizeof( lines[n] ));
+	}
+	if( n < 8 && lines[n][0] ) n++;
+	for( int i = 0; i < n; i++ )
+		widest = Q_max( widest, TextWide( f, lines[i] ));
+	int tw = widest + S( 12 ), th = n * lineh + S( 8 );
+	int tx = Q_min( uiStatic.cursorX + S( 14 ), ScreenWidth - tw - 2 );
+	int ty = uiStatic.cursorY + S( 20 );
+	if( ty + th > ScreenHeight - 2 ) ty = uiStatic.cursorY - th - S( 6 );
+	UI_FillRect( tx, ty, tw, th, ControlDarkBG );
+	UI_DrawRectangleExt( tx, ty, tw, th, BorderBright, 1 );
+	for( int i = 0; i < n; i++ )
+		Text( f, tx + S( 6 ), ty + S( 4 ) + i * lineh, tw - S( 12 ), lineh, lines[i], BrightText );
+}
+
 bool CSteamOptions::OpenCvarMenu( bool open )
 {
 	m_pCvarItem = NULL;
 	FOR_EACH_VEC( m_Editables, i )
 	{
 		CMenuEditable *e = m_Editables[i];
-		if( !e->IsVisible() || !e->CvarName() || !e->CvarName()[0] || !UI_CursorInRect( e->GetRenderPosition(), e->GetRenderSize()))
+		if( !ShownNow( e ) || !e->CvarName() || !e->CvarName()[0] || !UI_CursorInRect( e->GetRenderPosition(), e->GetRenderSize()))
 			continue;
 		m_pCvarItem = e;
 		break;

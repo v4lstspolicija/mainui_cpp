@@ -2752,8 +2752,19 @@ void CMenuServerBrowser::UpdateCountryCounts()
 		filterCountryList.Select( 0, false );
 }
 
+void UI_SteamGameInfo_WaitForSlot( netadr_t adr, const char *name, const char *map, int players, int maxPlayers, int bots, float ping, int vac );
+extern bool g_bJoinAnyway; // SteamGameInfo.cpp
+
 void CMenuServerBrowser::Connect( server_t &server )
 {
+	// full (bots aside): no "server is full" kick, but its Game Info window, joining by itself as
+	// soon as someone leaves. Its "Join Game" button still tries at once
+	if( server.IsFull() && !g_bJoinAnyway && !staticWaitingPassword )
+	{
+		UI_SteamGameInfo_WaitForSlot( server.adr, server.name, server.mapname, server.numcl, server.maxcl, server.bots, server.ping, server.vac );
+		return;
+	}
+
 	// prevent refresh during connect
 	menu_internetgames->refreshTime = uiStatic.realTime + 999999;
 
@@ -3303,6 +3314,9 @@ void UI_ServerBrowser_ConnectTo( netadr_t adr )
 			return;
 		}
 	}
+	// not in the list (menu_steamgameinfo <address>, the list refreshed meanwhile): straight there
+	EngFuncs::ClientCmdF( false, "connect \"%s\"\n", EngFuncs::NET_AdrToString( adr ));
+	UI_ConnectionProgress_MenuConnect( "" );
 }
 
 void CMenuServerBrowser::OnTabSwitch()
