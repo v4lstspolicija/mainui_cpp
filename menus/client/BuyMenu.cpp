@@ -50,7 +50,25 @@ static const char *TranslateStringIfFound( const char *key )
 }
 
 
-// the weapon in 3D (its world model, models/w_*.mdl) in the picture's place, turning slowly; drag
+// the parts of a GoldSrc model file (.mdl, studio.h) the weapon view reads, by their own names: the
+// engine's studio.h clashes with the menu's com_model.h
+namespace mdlfile
+{
+struct header { int id, version; char name[64]; int length; float eye[3], mins[3], maxs[3], bbmin[3], bbmax[3]; int flags,
+	numbones, boneindex, numbonecontrollers, bonecontrollerindex, numhitboxes, hitboxindex, numseq, seqindex, numseqgroups,
+	seqgroupindex, numtextures, textureindex, texturedataindex, numskinref, numskinfamilies, skinindex, numbodyparts, bodypartindex; };
+struct bone { char name[32]; int parent, flags, bonecontroller[6]; float value[6], scale[6]; };
+struct seqdesc { char label[32]; float fps; int flags, activity, actweight, numevents, eventindex, numframes, numpivots, pivotindex,
+	motiontype, motionbone; float linearmovement[3]; int automoveposindex, automoveangleindex; float bbmin[3], bbmax[3];
+	int numblends, animindex, blendtype[2]; float blendstart[2], blendend[2]; int blendparent, seqgroup; };
+struct anim { unsigned short offset[6]; };
+union animvalue { struct { byte valid, total; } num; short value; };
+struct bodypart { char name[64]; int nummodels, base, modelindex; };
+struct model { char name[64]; int type; float radius; int nummesh, meshindex, numverts, vertinfoindex, vertindex; };
+struct mesh { int numtris, triindex, skinref, numnorms, normindex; };
+}
+
+// the weapon in 3D (its world model, models/w_*.mdl) in the picture's place, stood up like the picture (FindPose); drag
 // it with the mouse to turn it yourself. ui_buy_model 0 = the pictures as before. Items without
 // a model of their own (night vision) keep the picture
 class CBuyMenuWeaponView : public CMenuBaseItem
@@ -99,11 +117,182 @@ public:
 			ent->curstate.rendermode = kRenderNormal;
 			ent->curstate.renderamt = 255;
 			ent->curstate.animtime = gpGlobals->time;
-			yaw = 90.0f;
+			// the stock M249 fools the rules: its ammo box is the heaviest part (so it would end up on
+			// top) and its bipod skews the box around it (the barrel ~10 degrees off its line)
+			bool m249 = !stricmp( m.model, "m249" );
+			posed = FindPose( m249 ? -10.0f : 0.0f, m249 );
+			yaw = posed ? 0.0f : 90.0f;
 			lastTime = uiStatic.realTime;
 			return true;
 		}
 		return false;
+	}
+	// the world models lie on the ground, flat side up and turned any way: find how to stand one up
+	// like the buy menu's pictures, the barrel level and to the right, the grip down. From the model's
+	// own shape (custom models too): the narrowest box around it from above gives the barrel line, the
+	// side most of its area is on is the top and its heavier end the stock
+	bool FindPose( float tilt, bool flip )
+	{
+		static float vx[4096][3];
+		const byte *base = (const byte *)model->cache.data;
+		const mdlfile::header *hdr = (const mdlfile::header *)base;
+		if( !hdr || hdr->id != ( ( 'T' << 24 ) | ( 'S' << 16 ) | ( 'D' << 8 ) | 'I' ) || hdr->numbones < 1 || hdr->numbones > 32
+			|| hdr->numseq < 1 || hdr->numbodyparts < 1 )
+			return false;
+		const mdlfile::seqdesc *seq = (const mdlfile::seqdesc *)( base + hdr->seqindex );
+		if( seq->seqgroup != 0 )
+			return false;
+		// the bones in the first frame of the first sequence
+		const mdlfile::bone *bones = (const mdlfile::bone *)( base + hdr->boneindex );
+		const mdlfile::anim *anim = (const mdlfile::anim *)( base + seq->animindex );
+		float bm[32][3][4];
+		for( int b = 0; b < hdr->numbones; b++ )
+		{
+			float v[6];
+			for( int j = 0; j < 6; j++ )
+			{
+				v[j] = bones[b].value[j];
+				if( anim[b].offset[j] )
+				{
+					const mdlfile::animvalue *av = (const mdlfile::animvalue *)( (const byte *)&anim[b] + anim[b].offset[j] );
+					v[j] += ( av->num.valid > 0 ? av[1].value : av[av->num.valid].value ) * bones[b].scale[j];
+				}
+			}
+			float sr = sinf( v[3] ), cr = cosf( v[3] ), sp = sinf( v[4] ), cp = cosf( v[4] ), sy = sinf( v[5] ), cy = cosf( v[5] );
+			float m[3][4] = {
+				{ cp * cy, sr * sp * cy - cr * sy, cr * sp * cy + sr * sy, v[0] },
+				{ cp * sy, sr * sp * sy + cr * cy, cr * sp * sy - sr * cy, v[1] },
+				{ -sp, sr * cp, cr * cp, v[2] } };
+			int par = bones[b].parent;
+			for( int i = 0; i < 3; i++ )
+				for( int j = 0; j < 4; j++ )
+					bm[b][i][j] = ( par >= 0 && par < b )
+						? bm[par][i][0] * m[0][j] + bm[par][i][1] * m[1][j] + bm[par][i][2] * m[2][j] + ( j == 3 ? bm[par][i][3] : 0.0f )
+						: m[i][j];
+		}
+		const mdlfile::bodypart *bp = (const mdlfile::bodypart *)( base + hdr->bodypartindex );
+		if( bp->nummodels < 1 )
+			return false;
+		const mdlfile::model *sm = (const mdlfile::model *)( base + bp->modelindex );
+		int nv = sm->numverts;
+		if( nv < 3 || nv > 4096 )
+			return false;
+		const float (*verts)[3] = (const float (*)[3])( base + sm->vertindex );
+		const byte *vinfo = base + sm->vertinfoindex;
+		float lo[3] = { 1e9f, 1e9f, 1e9f }, hi[3] = { -1e9f, -1e9f, -1e9f };
+		for( int k = 0; k < nv; k++ )
+		{
+			int b = vinfo[k] < hdr->numbones ? vinfo[k] : 0;
+			for( int i = 0; i < 3; i++ )
+			{
+				vx[k][i] = bm[b][i][0] * verts[k][0] + bm[b][i][1] * verts[k][1] + bm[b][i][2] * verts[k][2] + bm[b][i][3];
+				lo[i] = Q_min( lo[i], vx[k][i] );
+				hi[i] = Q_max( hi[i], vx[k][i] );
+			}
+		}
+		// only a model lying flat (its thinnest side up)
+		if( hi[2] - lo[2] >= Q_min( hi[0] - lo[0], hi[1] - lo[1] ))
+			return false;
+		// the barrel line: the narrowest box around it seen from above, its long side
+		float best = 1e18f, L[2] = { 1, 0 }, H[2] = { 0, 1 }, l0 = 0, l1 = 0, h0 = 0, h1 = 0;
+		for( int d = 0; d < 180; d++ )
+		{
+			float c = cosf( d * M_PI / 180 ), sn = sinf( d * M_PI / 180 );
+			float a0 = 1e9f, a1 = -1e9f, b0 = 1e9f, b1 = -1e9f;
+			for( int k = 0; k < nv; k++ )
+			{
+				float a = vx[k][0] * c + vx[k][1] * sn, b = -vx[k][0] * sn + vx[k][1] * c;
+				a0 = Q_min( a0, a ); a1 = Q_max( a1, a ); b0 = Q_min( b0, b ); b1 = Q_max( b1, b );
+			}
+			if(( a1 - a0 ) * ( b1 - b0 ) < best )
+			{
+				best = ( a1 - a0 ) * ( b1 - b0 );
+				if( b1 - b0 > a1 - a0 )
+				{
+					L[0] = -sn; L[1] = c; H[0] = -c; H[1] = -sn;
+					l0 = b0; l1 = b1; h0 = -a1; h1 = -a0;
+				}
+				else
+				{
+					L[0] = c; L[1] = sn; H[0] = -sn; H[1] = c;
+					l0 = a0; l1 = a1; h0 = b0; h1 = b1;
+				}
+			}
+		}
+		// where its area is: the top (the body; the grip and magazine stick out below) and the stock
+		// (the barrel is the thin end)
+		const mdlfile::mesh *mesh = (const mdlfile::mesh *)( base + sm->meshindex );
+		double area = 0, ca = 0, ch = 0;
+		for( int m = 0; m < sm->nummesh; m++ )
+		{
+			const short *cmd = (const short *)( base + mesh[m].triindex );
+			for( int n; ( n = *cmd++ ); )
+			{
+				bool fan = n < 0;
+				n = abs( n );
+				int first = -1, prev2 = -1, prev = -1;
+				for( int i = 0; i < n; i++, cmd += 4 )
+				{
+					int v = cmd[0];
+					if( v < 0 || v >= nv )
+						continue;
+					if( first < 0 ) first = v;
+					if( i >= 2 && prev >= 0 && prev2 >= 0 )
+					{
+						int t[3] = { fan ? first : prev2, prev, v };
+						float pa[3], ph[3];
+						for( int q = 0; q < 3; q++ )
+						{
+							pa[q] = vx[t[q]][0] * L[0] + vx[t[q]][1] * L[1];
+							ph[q] = vx[t[q]][0] * H[0] + vx[t[q]][1] * H[1];
+						}
+						double ar = fabs(( pa[1] - pa[0] ) * ( ph[2] - ph[0] ) - ( ph[1] - ph[0] ) * ( pa[2] - pa[0] )) * 0.5;
+						area += ar;
+						ca += ar * ( pa[0] + pa[1] + pa[2] ) / 3;
+						ch += ar * ( ph[0] + ph[1] + ph[2] ) / 3;
+					}
+					prev2 = prev;
+					prev = v;
+				}
+			}
+		}
+		if( area <= 0 )
+			return false;
+		if(( ch / area < ( h0 + h1 ) * 0.5f ) != flip )
+		{
+			H[0] = -H[0]; H[1] = -H[1];
+			float t = h0; h0 = -h1; h1 = -t;
+		}
+		if( ca / area > ( l0 + l1 ) * 0.5f )
+		{
+			L[0] = -L[0]; L[1] = -L[1];
+			float t = l0; l0 = -l1; l1 = -t;
+		}
+		if( tilt )
+		{
+			float t = tilt * M_PI / 180, c = cosf( t ), sn = sinf( t );
+			float nl[2] = { L[0] * c + H[0] * sn, L[1] * c + H[1] * sn };
+			H[0] = -nl[1] * ( L[0] * H[1] - L[1] * H[0] ); H[1] = nl[0] * ( L[0] * H[1] - L[1] * H[0] );
+			L[0] = nl[0]; L[1] = nl[1];
+			l0 = h0 = 1e9f; l1 = h1 = -1e9f;
+			for( int k = 0; k < nv; k++ )
+			{
+				float a = vx[k][0] * L[0] + vx[k][1] * L[1], b = vx[k][0] * H[0] + vx[k][1] * H[1];
+				l0 = Q_min( l0, a ); l1 = Q_max( l1, a ); h0 = Q_min( h0, b ); h1 = Q_max( h1, b );
+			}
+		}
+		// the barrel to the screen's right (-y), the top up (+z), the rest towards or away from the camera
+		float l3[3] = { L[0], L[1], 0 }, h3[3] = { H[0], H[1], 0 }, n3[3] = { 0, 0, L[0] * H[1] - L[1] * H[0] };
+		float tl[3] = { 0, -1, 0 }, th[3] = { 0, 0, 1 }, tn[3] = { -1, 0, 0 };
+		for( int i = 0; i < 3; i++ )
+			for( int j = 0; j < 3; j++ )
+				pose[i][j] = tl[i] * l3[j] + th[i] * h3[j] + tn[i] * n3[j];
+		float ml = ( l0 + l1 ) * 0.5f, mh = ( h0 + h1 ) * 0.5f;
+		for( int i = 0; i < 2; i++ )
+			center[i] = L[i] * ml + H[i] * mh;
+		center[2] = ( lo[2] + hi[2] ) * 0.5f;
+		lenL = l1 - l0; lenH = h1 - h0; lenN = hi[2] - lo[2];
+		return true;
 	}
 	bool KeyDown( int key ) override
 	{
@@ -136,7 +325,9 @@ public:
 			yaw += ( uiStatic.cursorX - prevX ) / uiStatic.scaleX * 0.8f;
 			prevX = uiStatic.cursorX;
 		}
-		else yaw += dt * 24.0f;
+		else if( !posed )
+			yaw += dt * 24.0f;
+		// stood up like the picture it stays still until dragged
 		yaw = fmodf( yaw, 360.0f );
 
 		ref_viewpass_t rvp;
@@ -147,7 +338,12 @@ public:
 		float x = rvp.viewport[2] / tanf( rvp.fov_x * M_PI / 360.0f );
 		rvp.fov_y = atanf( rvp.viewport[3] / x ) * 360.0f / M_PI;
 		// a little from above
-		rvp.viewangles[0] = 12.0f;
+		rvp.viewangles[0] = posed ? 6.0f : 12.0f;
+		if( posed )
+		{
+			DrawPosed( rvp );
+			return;
+		}
 
 		// the world models stand upright with the barrel along x: yaw 90 is the side view
 		// (muzzle to the left); it turns like on a turntable
@@ -187,8 +383,51 @@ public:
 		EngFuncs::RenderScene( &rvp );
 		rendering = false;
 	}
+	// stood up like the picture (FindPose), turning about the up axis
+	void DrawPosed( ref_viewpass_t &rvp )
+	{
+		float sy = sinf( yaw * M_PI / 180 ), cy = cosf( yaw * M_PI / 180 );
+		float R[3][3];
+		for( int j = 0; j < 3; j++ )
+		{
+			R[0][j] = cy * pose[0][j] - sy * pose[1][j];
+			R[1][j] = sy * pose[0][j] + cy * pose[1][j];
+			R[2][j] = pose[2][j];
+		}
+		// the engine's angles for it (yaw, pitch, roll applied as for any entity; pitch is flipped
+		// for studio models)
+		float p = asinf( Q_max( -1.0f, Q_min( 1.0f, -R[2][0] ))), y, r;
+		if( fabsf( cosf( p )) > 1e-3f )
+		{
+			y = atan2f( R[1][0], R[0][0] );
+			r = atan2f( R[2][1], R[2][2] );
+		}
+		else
+		{
+			y = 0;
+			r = atan2f( -R[1][2], R[1][1] );
+		}
+		float tx = tanf( rvp.fov_x * 0.5f * M_PI / 180.0f ), ty = tanf( rvp.fov_y * 0.5f * M_PI / 180.0f );
+		float wide = sqrtf( lenL * lenL + lenN * lenN );
+		float dist = Q_max( 8.0f, Q_max( wide * 0.5f / tx * 1.12f, lenH * 0.5f / ty * 1.4f ));
+		float target[3] = { dist * cosf( 6.0f * M_PI / 180 ), 0.0f, -dist * sinf( 6.0f * M_PI / 180 ) };
+		float ang[3] = { -p * 180.0f / (float)M_PI, y * 180.0f / (float)M_PI, r * 180.0f / (float)M_PI };
+		for( int i = 0; i < 3; i++ )
+		{
+			float rc = R[i][0] * center[0] + R[i][1] * center[1] + R[i][2] * center[2];
+			ent->origin[i] = ent->curstate.origin[i] = target[i] - rc;
+			ent->angles[i] = ent->curstate.angles[i] = ang[i];
+		}
+		EngFuncs::ClearScene();
+		rendering = true;
+		EngFuncs::CL_CreateVisibleEntity( ET_NORMAL, ent );
+		EngFuncs::RenderScene( &rvp );
+		rendering = false;
+	}
 	bool HasModel() const { return model != NULL; }
 private:
+	bool posed = false;
+	float pose[3][3], center[3], lenL = 0, lenH = 0, lenN = 0;
 	cl_entity_t *ent = NULL;
 	model_t *model = NULL;
 	float yaw = 90.0f;

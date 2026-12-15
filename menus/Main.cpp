@@ -472,7 +472,9 @@ void CMenuMain::VidInit( bool connected )
 	stPlayerList.SetVisibility( connected && !stSingle );
 
 	stLogo.SetRect( sx - 3, 730, 207, 32 );
-	stSteam.SetRect( uiStatic.width - 196 - 40, 730, 196, 32 ); // same row as the game logo
+	// 70% of the picture (196x32): its "STEAM" letters about as tall as the game logo's small ones,
+	// centred on the game logo's row (730..762), the same distance from the right edge as the logo from the left
+	stSteam.SetRect( uiStatic.width - 137 - ( sx - 3 ), 735, 137, 22 );
 
 	// now figure out what's visible
 	resumeGame.SetVisibility( connected );

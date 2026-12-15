@@ -1372,7 +1372,7 @@ void CSteamOptions::_Init()
 	listSrc.AddItem( "Automatic (recommended)", "0" );
 	listSrc.AddItem( "Ready-made list (our server / GitHub)", "1" );
 	listSrc.AddItem( "Build my own (needs a key)", "2" );
-	listSrc.AddItem( "Tsarvar's master (NextClient's list)", "3" );
+	listSrc.AddItem( "Tsarvar's master (ms.tsarvar.com)", "3" );
 	listSrc.AddItem( "From a web address (below)", "4" );
 	listSrc.LinkCvar( "ui_serverlist_src" );
 	Track( listSrc );
@@ -1408,10 +1408,10 @@ void CSteamOptions::_Init()
 		"3. Build my own: your Mac asks Steam directly and strips the fakes itself, once a day. "
 		"Needs a free Steam Web API key - click \"Get a key\", sign in with Steam, type any name "
 		"(for example localhost), agree, and paste the key here.\n\n"
-		"4. Tsarvar's master: the list of the master server NextClient uses (ms.tsarvar.com), "
+		"4. Tsarvar's master: the list of the classic master server ms.tsarvar.com, "
 		"fetched at every start, with the servers that show fake signs hidden.\n\n"
-		"5. From a web address: any list on the web - one ip:port per line, or the JSON NextClient's "
-		"masters send. Type the address in \"List web address\".\n\n"
+		"5. From a web address: any list on the web - one ip:port per line, or a JSON list "
+		"[{\"address\": \"ip:port\"}, ...]. Type the address in \"List web address\".\n\n"
 		"While you browse, the game also probes servers and hides any that still look fake. The "
 		"ticks below the list can also hide bot servers and the countries you choose.\n\n"
 		"If a download fails - our server and the GitHub mirror both unreachable, or no internet "
@@ -1632,8 +1632,9 @@ void CSteamOptions::InitGamePage()
 		"\"Playing Counter-Strike\").\n"
 		"3. Copy its Application ID (a long number) and paste it in the App ID box here.\n"
 		"4. Tick \"Show my game in Discord\" and press Apply. The Discord app must be running.\n\n"
-		"Discord then shows the map, the server's name, how many play and for how long. "
-		"Never the server's address. The ID is not secret: it only names the game." );
+		"Discord then shows the server's name, the map, the server's address (a friend types "
+		"connect and the address in the console to join you), how many play and for how long. "
+		"The ID is not secret: it only names the game." );
 	discordInfoBox.SetButtons( L( "GameUI_OK" ), NULL );
 	discordInfoBox.Link( this );
 }
