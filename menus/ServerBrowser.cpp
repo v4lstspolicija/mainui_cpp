@@ -3441,7 +3441,7 @@ void CMenuServerBrowser::UpdateSteamStatus( void )
 	m_flSteamStatusAt = uiStatic.realTime + 2000;
 	if( stricmp( EngFuncs::GetCvarString( "cl_ticket_generator" ), "steam" ))
 	{
-		Q_strncpy( m_szSteamStatus, "Steam login is OFF: servers marked S (Steam only) will refuse you. Turn it on in Options > Custom.", sizeof( m_szSteamStatus ));
+		Q_strncpy( m_szSteamStatus, "Steam login is OFF: servers marked S (Steam only) will refuse you. Turn it on in Options > Extras.", sizeof( m_szSteamStatus ));
 		steamStatus.color = 0xFFFFC864;
 		return;
 	}

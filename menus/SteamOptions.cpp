@@ -21,8 +21,8 @@ static const int OPT_W = 532;
 static const int OPT_H = 444;
 static const int PAGE_X = 10;
 static const int PAGE_Y = 58;
-// the Multiplayer and Custom tabs' window: wider for a third column (Multiplayer: the weapon in your
-// hands; Custom: the picture, kill messages and radar), taller for the crosshair's shape / Custom's groups
+// the Multiplayer and Extras tabs' window: wider for a third column (Multiplayer: the weapon in your
+// hands; Extras: the picture, kill messages and radar), taller for the crosshair's shape / Extras's groups
 static const int CUSTOM_EXTRA_W = 226;
 static const int CUSTOM_EXTRA_H = 180;
 static const int CUSTOM_TAB = 7;
@@ -777,8 +777,8 @@ private:
 	CSteamLabel lListUrl;
 	CSteamLabel lListSrc;
 	CSteamLabel lServers;
-	CMenuBitmap macArt;   // resource/mac.png: the picture of this Mac version (Custom page)
-	void FitToTab();      // the Custom page is bigger (room for the picture): the window follows the tab
+	CMenuBitmap macArt;   // resource/mac.png: the picture of this Mac version (Extras page)
+	void FitToTab();      // the Extras page is bigger (room for the picture): the window follows the tab
 	CSteamButton btnKeyLink, btnListInfo;
 	CSteamMessageBox listInfoBox, discordInfoBox;
 	CSteamEntry discordId;
@@ -839,12 +839,12 @@ void CSteamOptions::_Init()
 	});
 
 	CSteamPage *pages[] = { &pMulti, &pKeys, &pMouse, &pAudio, &pVideo, &pVoice, &pLock, &pAdv };
-	const char *names[] = { "GameUI_Multiplayer", "GameUI_Keyboard", "GameUI_Mouse", "GameUI_Audio", "GameUI_Video", "GameUI_Voice", "Lock", "Custom" };
+	const char *names[] = { "GameUI_Multiplayer", "GameUI_Keyboard", "GameUI_Mouse", "GameUI_Audio", "GameUI_Video", "GameUI_Voice", "Lock", "Extras" };
 	for( int i = 0; i < 8; i++ )
 	{
 		pages[i]->SetRect( PAGE_X, PAGE_Y, OPT_W - PAGE_X * 2, OPT_H - PAGE_Y - 46 );
 		AddItem( *pages[i] );
-		// Valve's last tab is "Lock" (content lock and other content options); "Custom" is ours
+		// Valve's last tab is "Lock" (content lock and other content options); "Extras" is ours
 		tabs.AddPage( i >= 6 ? names[i] : L( names[i] ), pages[i] );
 	}
 	SET_EVENT_MULTI( tabs.onChanged, { CSteamOptions::s_pThis->FitToTab(); });
@@ -1246,10 +1246,7 @@ void CSteamOptions::_Init()
 		minCT.LinkCvar( "cl_min_ct" );
 		Track( minCT );
 		Place( pVideo, minCT, gx + 90, 166, 130, 24 );
-		perfPanel.szName = "FPS, ping and frame graph";
-		perfPanel.LinkCvar( "cl_perf" );
-		Track( perfPanel );
-		Place( pVideo, perfPanel, gx, 200, 220, 24 );
+
 	}
 	LabelAt( pVideo, lVidNote, L( "GameUI_VideoRestart" ), 40, 315, 450, 48, true );
 	lVidNote.bSmall = true;
@@ -1289,7 +1286,7 @@ void CSteamOptions::_Init()
 	lMilesVoice.bSmall = true;
 	lMilesVoice.color = DimText;
 
-	// ---- Custom: settings of this Mac build (was Steam's "Lock" content-lock tab)
+	// ---- Extras: settings of this Mac build (was Steam's "Lock" content-lock tab)
 	LabelAt( pAdv, lHudSection, "HUD and menus", 30, 8, 300, 22 );
 	lHudSection.color = BrightText;
 	LabelAt( pAdv, lHudScale, "HUD size", 40, 32, 130, 24 );
@@ -1332,7 +1329,7 @@ void CSteamOptions::_Init()
 	Track( menuDim );
 	Place( pAdv, menuDim, 180, 166, 260, 36 );
 
-	LabelAt( pAdv, lOther, "Other", 30, 210, 300, 22 );
+	LabelAt( pAdv, lOther, "While playing", 30, 210, 300, 22 );
 	lOther.color = BrightText;
 	detailTex.szName = L( "GameUI_DetailTextures" );
 	detailTex.LinkCvar( "r_detailtextures" );
@@ -1356,17 +1353,22 @@ void CSteamOptions::_Init()
 	buyModel.LinkCvar( "ui_buy_model" );
 	Track( buyModel );
 	Place( pAdv, buyModel, 40, 298, 440, 24 );
+	// was on the Video tab: a HUD extra, so here with the other game extras
+	perfPanel.szName = "FPS and ping (small, under the radar)";
+	perfPanel.LinkCvar( "cl_perf" );
+	Track( perfPanel );
+	Place( pAdv, perfPanel, 40, 320, 440, 24 );
 
 	// servers and Steam: the login, where the Internet list comes from, the own key
-	LabelAt( pAdv, lServers, "Servers and Steam", 30, 332, 300, 22 );
+	LabelAt( pAdv, lServers, "Servers and Steam", 30, 354, 300, 22 );
 	lServers.color = BrightText;
 	// real Steam login on Steam-protected servers (engine cl_ticket_generator "steam"): the
 	// launcher's steam_broker gets the tickets from the running Steam client
 	steamLogin.szName = "Log in to servers with my Steam account (Steam must be running)";
 	steamLogin.LinkCvar( "ui_steam_login" );
 	Track( steamLogin );
-	Place( pAdv, steamLogin, 40, 354, 440, 24 );
-	LabelAt( pAdv, lListSrc, "Server list from", 40, 384, 130, 24 );
+	Place( pAdv, steamLogin, 40, 376, 440, 24 );
+	LabelAt( pAdv, lListSrc, "Server list from", 40, 406, 130, 24 );
 	listSrc.AddItem( "Automatic (recommended)", "0" );
 	listSrc.AddItem( "Ready-made list (our server / GitHub)", "1" );
 	listSrc.AddItem( "Build my own (needs a key)", "2" );
@@ -1374,23 +1376,23 @@ void CSteamOptions::_Init()
 	listSrc.AddItem( "From a web address (below)", "4" );
 	listSrc.LinkCvar( "ui_serverlist_src" );
 	Track( listSrc );
-	Place( pAdv, listSrc, 180, 384, 300, 24 );
-	LabelAt( pAdv, lApiKey, "Steam Web API key", 40, 414, 130, 24 );
+	Place( pAdv, listSrc, 180, 406, 300, 24 );
+	LabelAt( pAdv, lApiKey, "Steam Web API key", 40, 436, 130, 24 );
 	apiKey.bHideInput = true;
 	apiKey.iMaxLength = 64;
-	Place( pAdv, apiKey, 180, 414, 112, 24 );
+	Place( pAdv, apiKey, 180, 436, 112, 24 );
 	// where to get one, and what the list is (simple words)
 	btnKeyLink.szName = "Get a key";
 	SET_EVENT( btnKeyLink.onReleased, EngFuncs::ShellExecute( "https://steamcommunity.com/dev/apikey", NULL, false ));
-	Place( pAdv, btnKeyLink, 298, 414, 84, 24 );
+	Place( pAdv, btnKeyLink, 298, 436, 84, 24 );
 	btnListInfo.szName = "How it works";
 	btnListInfo.onReleased = VoidCb( &CSteamOptions::ShowListInfo );
-	Place( pAdv, btnListInfo, 388, 414, 92, 24 );
+	Place( pAdv, btnListInfo, 388, 436, 92, 24 );
 	// a list of its own from a web address (like NextClient's HTTP master): one ip:port per line,
 	// or JSON [{"address":"1.2.3.4:27015"}, ...]; kept in serverlist_url.txt
-	LabelAt( pAdv, lListUrl, "List web address", 40, 444, 130, 24 );
+	LabelAt( pAdv, lListUrl, "List web address", 40, 466, 130, 24 );
 	listUrl.iMaxLength = 200;
-	Place( pAdv, listUrl, 180, 444, 300, 24 );
+	Place( pAdv, listUrl, 180, 466, 300, 24 );
 	listInfoBox.szTitle = "Server list";
 	listInfoBox.SetDialogSize( 540, 540 );
 	listInfoBox.SetMessage(
@@ -1683,7 +1685,7 @@ void CSteamOptions::ResetGamePage()
 
 void CSteamOptions::FitToTab()
 {
-	// Multiplayer and Custom: wider and taller; Video: wider (its "In the game" column)
+	// Multiplayer and Extras: wider and taller; Video: wider (its "In the game" column)
 	bool custom = tabs.Selected() == CUSTOM_TAB || tabs.Selected() == MULTI_TAB;
 	bool wide = custom || tabs.Selected() == VIDEO_TAB;
 	int w = OPT_W + ( wide ? CUSTOM_EXTRA_W : 0 ), h = OPT_H + ( custom ? CUSTOM_EXTRA_H : 0 );
@@ -1702,7 +1704,7 @@ void CSteamOptions::Show()
 {
 	EngFuncs::CvarSetValue( "ui_steam_login", !stricmp( EngFuncs::GetCvarString( "cl_ticket_generator" ), "steam" ) ? 1.0f : 0.0f );
 	BaseClass::Show(); // Init + VidInit + Reload of all cvar-linked items
-	FitToTab(); // opened on the Custom tab: its bigger size
+	FitToTab(); // opened on the Extras tab: its bigger size
 
 	{
 		char key[65] = "";

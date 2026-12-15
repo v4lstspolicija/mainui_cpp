@@ -93,6 +93,7 @@ private:
 	CMenuAction	stOptions;
 	CMenuAction	stQuit;
 	CMenuBitmap	stLogo;
+	CMenuBitmap	stSteam; // the Steam mark in the bottom right corner, like the Windows build
 	HFont		stFont = 0;
 	void SteamStyle( CMenuAction &item, const char *label );
 
@@ -351,6 +352,12 @@ void CMenuMain::_Init( void )
 	AddItem( stOptions );
 	AddItem( stQuit );
 	AddItem( stLogo );
+	// Steam's own picture from the game files (grey, white under the mouse): opens the Steam app
+	stSteam.SetPicture( "resource/steam_menu.tga", "resource/steam_menu_mouseover.tga" );
+	stSteam.SetRenderMode( QM_DRAWTRANS, QM_DRAWTRANS, QM_DRAWTRANS );
+	SET_EVENT( stSteam.onReleased, EngFuncs::ShellExecute( "steam://open/main", NULL, false ) );
+	if( EngFuncs::FileExists( "resource/steam_menu.tga" ))
+		AddItem( stSteam );
 }
 
 /*
@@ -465,6 +472,7 @@ void CMenuMain::VidInit( bool connected )
 	stPlayerList.SetVisibility( connected && !stSingle );
 
 	stLogo.SetRect( sx - 3, 730, 207, 32 );
+	stSteam.SetRect( uiStatic.width - 196 - 40, 730, 196, 32 ); // same row as the game logo
 
 	// now figure out what's visible
 	resumeGame.SetVisibility( connected );

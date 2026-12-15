@@ -2013,7 +2013,7 @@ void CSteamList::Draw()
 				DrawHeaderIcon( t, cx, y, cw, headerSize.h );
 				if( UI_CursorInRect( cx, y, cw, headerSize.h ))
 					hoverTip = !strcmp( t, "#lock" ) ? "Password protected" : !strcmp( t, "#bots" ) ? "Has bots" :
-						!strcmp( t, "#steam" ) ? "Steam only: you need Steam login (Options > Custom) to join" : "Anti-cheat (VAC secured)";
+						!strcmp( t, "#steam" ) ? "Steam only: you need Steam login (Options > Extras) to join" : "Anti-cheat (VAC secured)";
 			}
 			else
 			{
@@ -2078,7 +2078,7 @@ void CSteamList::Draw()
 				{
 					DrawHeaderIcon( cell, cx, ry, cw, rowH ); // same icons as the column headers
 					if( !strcmp( cell, "#steam" ) && UI_CursorInRect( cx, ry, cw, rowH ))
-						hoverTip = "Steam only: you need Steam login (Options > Custom) to join";
+						hoverTip = "Steam only: you need Steam login (Options > Extras) to join";
 				}
 				else
 				{
