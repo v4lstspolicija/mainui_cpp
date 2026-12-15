@@ -63,6 +63,7 @@ public:
 
 	bool bAllowColorstrings;
 	bool bHideInput;
+	bool bAllSelected = false; // Cmd+A: all the text selected; typing, pasting or Backspace replaces it
 	bool bNumbersOnly;
 	CImage szBackground;
 	int    iMaxLength;		// can't be more than UI_MAX_FIELD_LINE

@@ -96,6 +96,8 @@ static int UrlSite( const char *url );
 enum { SITE_RU = 1, SITE_RO = 2, SITE_BY = 4 };
 static volatile bool s_bWantRules; // "Hide countries" is on with RU, RO or BY: ask servers for their rules
 static void RememberFake( const char *sadr, int flags );          // fake_servers_found.txt
+#define FAKE_CLUSTER  16 // 10+ undeclared players who all "joined" within the same 90 s, 90+ min ago (a made-up crowd):
+                         // for this session only (a real server just restarted looks like it for a while)
 static bool IsFoundFake( const char *sadr );
 #define FILTER_MAX_MAPS 16
 #define INTERNET_TAB_COUNT 4  // number of internet tabs; valid indices are 0..3
@@ -831,7 +833,11 @@ public:
 			servers[i].steamOnly = ProbeSteamOnly( sadr ); // (the rules come in after the first answer)
 			if( !servers[i].favorite ) ProbeRetryMissing( sadr, filterHideBots, s_bWantRules );
 			int fake = ProbeFake( sadr, servers[i].name );
-			if( fake && !servers[i].fake ) { servers[i].fake = fake; RememberFake( sadr, fake ); }
+			if( fake && !servers[i].fake )
+			{
+				servers[i].fake = fake;
+				if( fake & ~FAKE_CLUSTER ) RememberFake( sadr, fake & ~FAKE_CLUSTER ); // (a join bunch: this session only)
+			}
 			if( !PassesFilters( servers[i] )) { RemoveRow( i ); removed = true; }
 		}
 		if( removed ) { Update(); countsDirty = true; lastSeen = now; } // bots / fakes found later
@@ -1002,6 +1008,9 @@ public:
 	CSteamComboInt filterProtocol;
 
 	CSteamMessageBox msgBox;
+	CSteamButton fakeTipsLink; // title bar: "How to spot a fake server?" opens the tips
+	CSteamMessageBox fakeTipsBox;
+	void ShowFakeTips( void ) { fakeTipsBox.Show(); }
 	CSteamList	gameList;
 	CMenuGameListModel gameListModel;
 
@@ -1096,7 +1105,21 @@ static int SentSlot( const char *sadr, bool create )
 #include <sys/uio.h>
 static pthread_mutex_t s_PingLock = PTHREAD_MUTEX_INITIALIZER;
 static void SeenAnswer( const char *sadr );
-static int s_iPingSock = -1;
+/* the query port: ONE for the whole session. (16.12.2026 a new port every 5 s and every refresh was tried,
+   like NextClient does: each refresh then got fewer servers. A home router keeps an entry per port +
+   server, ~4,600 a refresh; with one port they are reused, with new ports they pile up until the
+   router's table is full and it drops answers.) What keeps the load low instead: at most PING_WINDOW
+   questions waiting (PumpQueries), few retries, extra pings only for the rows on screen. The pool below
+   stays able to hold more than one port (the thread reads all of them), but only one is opened */
+#include <poll.h>
+#define PING_SOCKS 6
+#define PING_SOCK_NEW 1e12  // never a new port (see above)
+#define PING_SOCK_CLOSE 15.0 // a port is closed this long after it was opened
+static int s_iPingSocks[PING_SOCKS] = { -1, -1, -1, -1, -1, -1 };
+static double s_flPingSockOpened[PING_SOCKS];
+static int s_iPingSockCur = -1; // the one new questions go out on
+static bool s_bPingThread;
+static bool s_bPingSockFresh; // a refresh asked for a new port
 static double PingClock( void )
 {
 	struct timespec ts;
@@ -1165,8 +1188,8 @@ static void PlayersReply( const char *sadr, const unsigned char *buf, ssize_t n 
 {
 	const unsigned char *e = buf + n, *c = buf + 6;
 	int count = n > 5 ? buf[5] : 0, named = 0;
-	float times[64];
-	int nt = 0, timed = 0, whole = 0;
+	float times[64], all[64];
+	int nt = 0, na = 0, timed = 0, whole = 0;
 	for( int i = 0; i < count && c < e; i++ )
 	{
 		c++; // index
@@ -1178,6 +1201,7 @@ static void PlayersReply( const char *sadr, const unsigned char *buf, ssize_t n 
 		memcpy( &dur, c + 4, 4 );
 		c += 8;
 		if( dur > 600.0f && nt < 64 ) times[nt++] = dur;
+		if( dur > 0.0f && na < 64 ) all[na++] = dur;
 		if( dur > 60.0f && dur < 100000.0f )
 		{
 			timed++;
@@ -1192,6 +1216,16 @@ static void PlayersReply( const char *sadr, const unsigned char *buf, ssize_t n 
 			if( fabsf( times[i] - times[j] ) < 0.05f ) m++;
 		same = Q_max( same, m );
 	}
+	// the most players whose join times lie within one 90 s window (185.212.128.190, 16.12.2026: 28 made-up
+	// names like Delta83 / Pixel36, all "joined" within 90 s of each other 37 hours earlier)
+	int bunch = 0;
+	for( int i = 0; i < na; i++ )
+	{
+		int m = 0;
+		for( int j = 0; j < na; j++ )
+			if( all[j] >= all[i] && all[j] - all[i] <= 90.0f ) m++;
+		bunch = Q_max( bunch, m );
+	}
 	// servers answer an unaccepted challenge with an empty list: wait for the real one
 	if( count == 0 || named == 0 )
 		return;
@@ -1202,6 +1236,14 @@ static void PlayersReply( const char *sadr, const unsigned char *buf, ssize_t n 
 		s_Sent[k].stage = 2;
 		if( same - s_Sent[k].bots >= 3 ) s_Sent[k].fake |= FAKE_SAMETIME;
 		if( whole - s_Sent[k].bots >= 4 && whole * 10 >= timed * 9 ) s_Sent[k].fake |= FAKE_WHOLESEC;
+		// 10+ players beyond the declared bots, at least 9 in 10 of them in one 90 s bunch, and that
+		// bunch over 90 minutes old. (A map change makes everyone reconnect, so a real server's times
+		// bunch up too for a while after one: a gather or a new map. But no map or match lasts 90
+		// minutes with nobody leaving or coming: 28 players "joined together 37 hours ago" are made up.
+		// Tried on 382 busy servers 16.12.2026: only two such, both fakes.)
+		float youngest = 1e9f;
+		for( int i = 0; i < na; i++ ) youngest = Q_min( youngest, all[i] );
+		if( na - s_Sent[k].bots >= 10 && bunch * 10 >= na * 9 && youngest > 5400.0f ) s_Sent[k].fake |= FAKE_CLUSTER;
 	}
 	pthread_mutex_unlock( &s_PingLock );
 }
@@ -1256,8 +1298,34 @@ static bool InfoString( const unsigned char *buf, int n, char *out, int size )
 static void *PingThread( void * )
 {
 	unsigned char buf[1400];
+	int fd = -1;
 	for( ;; )
 	{
+		// a port whose time is over is closed here (only this thread reads them: never one in use)
+		struct pollfd pf[PING_SOCKS];
+		int np = 0;
+		pthread_mutex_lock( &s_PingLock );
+		double tnow = PingClock();
+		for( int i = 0; i < PING_SOCKS; i++ )
+		{
+			if( s_iPingSocks[i] < 0 ) continue;
+			if( i != s_iPingSockCur && tnow - s_flPingSockOpened[i] > PING_SOCK_CLOSE )
+			{
+				close( s_iPingSocks[i] );
+				s_iPingSocks[i] = -1;
+				continue;
+			}
+			pf[np].fd = s_iPingSocks[i]; pf[np].events = POLLIN; pf[np].revents = 0; np++;
+		}
+		pthread_mutex_unlock( &s_PingLock );
+		if( !np ) { usleep( 100000 ); continue; }
+		if( poll( pf, np, 100 ) <= 0 )
+			continue;
+		fd = -1;
+		for( int i = 0; i < np && fd < 0; i++ )
+			if( pf[i].revents & POLLIN ) fd = pf[i].fd;
+		if( fd < 0 )
+			continue;
 		struct sockaddr_in from = {};
 		struct iovec iov = { buf, sizeof( buf ) };
 		union { struct cmsghdr align; char space[CMSG_SPACE( sizeof( struct timeval ))]; } ctl;
@@ -1265,7 +1333,7 @@ static void *PingThread( void * )
 		mh.msg_name = &from; mh.msg_namelen = sizeof( from );
 		mh.msg_iov = &iov; mh.msg_iovlen = 1;
 		mh.msg_control = &ctl; mh.msg_controllen = sizeof( ctl );
-		ssize_t n = recvmsg( s_iPingSock, &mh, 0 );
+		ssize_t n = recvmsg( fd, &mh, MSG_DONTWAIT );
 		double now = PingClock();
 		// when the packet reached the Mac, not when this thread got to it (answers come in bunches)
 		if( n > 0 )
@@ -1406,16 +1474,16 @@ static void *PingThread( void * )
 		if( k >= 0 && ( askPlayers || askRules || buf[4] == 'A' )) s_Sent[k].lastSend = PingClock();
 		pthread_mutex_unlock( &s_PingLock );
 		if( askPlayers )
-			sendto( s_iPingSock, "\xFF\xFF\xFF\xFFU\xFF\xFF\xFF\xFF", 9, 0, (struct sockaddr *)&from, sizeof( from ));
+			sendto( fd, "\xFF\xFF\xFF\xFFU\xFF\xFF\xFF\xFF", 9, 0, (struct sockaddr *)&from, sizeof( from ));
 		if( askRules )
-			sendto( s_iPingSock, "\xFF\xFF\xFF\xFFV\xFF\xFF\xFF\xFF", 9, 0, (struct sockaddr *)&from, sizeof( from ));
+			sendto( fd, "\xFF\xFF\xFF\xFFV\xFF\xFF\xFF\xFF", 9, 0, (struct sockaddr *)&from, sizeof( from ));
 		// the same challenge number works for the rules query
 		if( buf[4] == 'A' && n >= 9 && k >= 0 && challengeForRules && !askRules )
 		{
 			unsigned char q3[5 + 4];
 			memcpy( q3, "\xFF\xFF\xFF\xFFV", 5 );
 			memcpy( q3 + 5, buf + 5, 4 );
-			sendto( s_iPingSock, q3, sizeof( q3 ), 0, (struct sockaddr *)&from, sizeof( from ));
+			sendto( fd, q3, sizeof( q3 ), 0, (struct sockaddr *)&from, sizeof( from ));
 		}
 		// newer servers answer with a challenge first: ask again with it
 		if( buf[4] == 'A' && n >= 9 && k >= 0 )
@@ -1425,32 +1493,60 @@ static void *PingThread( void * )
 				unsigned char q2[5 + 4];
 				memcpy( q2, "\xFF\xFF\xFF\xFFU", 5 );
 				memcpy( q2 + 5, buf + 5, 4 );
-				sendto( s_iPingSock, q2, sizeof( q2 ), 0, (struct sockaddr *)&from, sizeof( from ));
+				sendto( fd, q2, sizeof( q2 ), 0, (struct sockaddr *)&from, sizeof( from ));
 			}
 			else if( wantInfo )
 			{
 				unsigned char q2[25 + 4];
 				memcpy( q2, "\xFF\xFF\xFF\xFFTSource Engine Query", 25 );
 				memcpy( q2 + 25, buf + 5, 4 );
-				sendto( s_iPingSock, q2, sizeof( q2 ), 0, (struct sockaddr *)&from, sizeof( from ));
+				sendto( fd, q2, sizeof( q2 ), 0, (struct sockaddr *)&from, sizeof( from ));
 			}
 		}
 	}
 	return NULL;
 }
+// the port new questions go out on: a new one when the current one is older than PING_SOCK_NEW, or a
+// refresh asked for one (keeps the current one when all slots still wait for late answers)
+static int PingSock( void )
+{
+	pthread_mutex_lock( &s_PingLock );
+	double now = PingClock();
+	int cur = s_iPingSockCur;
+	if( cur < 0 || s_iPingSocks[cur] < 0 || s_bPingSockFresh || now - s_flPingSockOpened[cur] > PING_SOCK_NEW )
+	{
+		int slot = -1;
+		for( int i = 0; i < PING_SOCKS && slot < 0; i++ )
+			if( s_iPingSocks[i] < 0 ) slot = i;
+		if( slot >= 0 )
+		{
+			int fd = socket( AF_INET, SOCK_DGRAM, 0 );
+			if( fd >= 0 )
+			{
+				int on = 1, room = 1 << 20; // room for a burst of answers: a full buffer drops them
+				setsockopt( fd, SOL_SOCKET, SO_TIMESTAMP, &on, sizeof( on ));
+				setsockopt( fd, SOL_SOCKET, SO_RCVBUF, &room, sizeof( room ));
+				s_iPingSocks[slot] = fd;
+				s_flPingSockOpened[slot] = now;
+				s_iPingSockCur = cur = slot;
+				s_bPingSockFresh = false;
+			}
+		}
+	}
+	int fd = cur >= 0 ? s_iPingSocks[cur] : -1;
+	pthread_mutex_unlock( &s_PingLock );
+	if( fd >= 0 && !s_bPingThread )
+	{
+		pthread_t t;
+		if( !pthread_create( &t, NULL, PingThread, NULL )) { pthread_detach( t ); s_bPingThread = true; }
+	}
+	return fd;
+}
+
 static void PingSend( const char *sadr, bool own = false )
 {
-	if( s_iPingSock < 0 )
-	{
-		s_iPingSock = socket( AF_INET, SOCK_DGRAM, 0 );
-		if( s_iPingSock < 0 ) return;
-		int on = 1, room = 1 << 20; // room for a burst of answers: a full buffer drops them
-		setsockopt( s_iPingSock, SOL_SOCKET, SO_TIMESTAMP, &on, sizeof( on ));
-		setsockopt( s_iPingSock, SOL_SOCKET, SO_RCVBUF, &room, sizeof( room ));
-		pthread_t t;
-		if( pthread_create( &t, NULL, PingThread, NULL )) { close( s_iPingSock ); s_iPingSock = -1; return; }
-		pthread_detach( t );
-	}
+	int sock = PingSock();
+	if( sock < 0 ) return;
 	char host[48];
 	Q_strncpy( host, sadr, sizeof( host ));
 	char *colon = strrchr( host, ':' );
@@ -1468,12 +1564,14 @@ static void PingSend( const char *sadr, bool own = false )
 		s_Sent[k].tRetry = 0; s_Sent[k].retries = 0; s_Sent[k].own = own; s_Sent[k].posted = 0;
 		s_Sent[k].pt = s_Sent[k].lastSend = s_Sent[k].t; s_Sent[k].calm = 0; s_Sent[k].calmAsked = false; }
 	pthread_mutex_unlock( &s_PingLock );
-	sendto( s_iPingSock, q, sizeof( q ), 0, (struct sockaddr *)&to, sizeof( to ));
+	sendto( sock, q, sizeof( q ), 0, (struct sockaddr *)&to, sizeof( to ));
 }
 // second info query without resetting what the first one found
 static void PingAgain( const char *sadr, bool calm = false )
 {
-	if( s_iPingSock < 0 ) return;
+	if( !s_bPingThread ) return;
+	int sock = PingSock();
+	if( sock < 0 ) return;
 	char host[48];
 	Q_strncpy( host, sadr, sizeof( host ));
 	char *colon = strrchr( host, ':' );
@@ -1494,7 +1592,7 @@ static void PingAgain( const char *sadr, bool calm = false )
 		s_Sent[k].lastSend = now;
 	}
 	pthread_mutex_unlock( &s_PingLock );
-	sendto( s_iPingSock, q, sizeof( q ), 0, (struct sockaddr *)&to, sizeof( to ));
+	sendto( sock, q, sizeof( q ), 0, (struct sockaddr *)&to, sizeof( to ));
 }
 // one calm ping; not while an answer to something else may still be on its way from that server
 // (it would be taken for this ping's answer and read far too low)
@@ -1520,7 +1618,7 @@ static float PingMeasured( const char *sadr )
 }
 static void ProbeAskAgain( const char *sadr ) { PingAgain( sadr ); }
 // a server shown without its bot count / language (the reply was lost): ask again every
-// 4 s, up to 6 times -- when the answer comes the filters run again and can hide it
+// 4 s, up to 3 times -- when the answer comes the filters run again and can hide it
 static bool JoinInProgress( void );
 static void ProbeRetryMissing( const char *sadr, bool needInfo, bool needRules )
 {
@@ -1534,7 +1632,7 @@ static void ProbeRetryMissing( const char *sadr, bool needInfo, bool needRules )
 		double now = PingClock();
 		bool infoMissing = needInfo && !s_Sent[k].vac;
 		bool rulesMissing = needRules && s_Sent[k].rules != 2;
-		if(( infoMissing || rulesMissing ) && s_Sent[k].retries < 6 &&
+		if(( infoMissing || rulesMissing ) && s_Sent[k].retries < 3 &&
 			now - s_Sent[k].t > 4.0 && now - s_Sent[k].tRetry > 4.0 )
 		{
 			s_Sent[k].tRetry = now;
@@ -1562,6 +1660,16 @@ static void ProbeLang( const char *sadr, char *lang, int size, bool *done )
 	Q_strncpy( lang, k >= 0 ? s_Sent[k].lang : "", size );
 	*done = k >= 0 && s_Sent[k].rules == 2;
 	pthread_mutex_unlock( &s_PingLock );
+}
+// asked less than PING_WAIT seconds ago and not answered yet: a question still out
+#define PING_WAIT 0.75
+static bool PingWaiting( const char *sadr )
+{
+	pthread_mutex_lock( &s_PingLock );
+	int k = SentSlot( sadr, false );
+	bool w = k >= 0 && s_Sent[k].t > 0 && s_Sent[k].rtt <= 0 && PingClock() - s_Sent[k].t < PING_WAIT;
+	pthread_mutex_unlock( &s_PingLock );
+	return w;
 }
 // seconds since this server was last asked, or -1 if it never was
 static double SinceSent( const char *sadr )
@@ -1646,6 +1754,29 @@ static int NameLetters( char *dst, const char *src, int size )
 	}
 	dst[n] = 0;
 	return n;
+}
+
+// do all these names have a word in common (4+ letters, any case, colour codes and symbols ignored)?
+static bool NamesShareWord( const CUtlVector<const char *> &names )
+{
+	if( names.Count() < 2 ) return true;
+	char first[128];
+	Q_strncpy( first, names[0], sizeof( first ));
+	for( char *c = first; *c; c++ ) *c = ( (unsigned char)*c >= 0x80 || isalnum( (unsigned char)*c )) ? tolower( (unsigned char)*c ) : ' ';
+	for( char *w = strtok( first, " " ); w; w = strtok( NULL, " " ))
+	{
+		if( strlen( w ) < 4 ) continue;
+		bool all = true;
+		for( int i = 1; i < names.Count() && all; i++ )
+		{
+			char low[128];
+			Q_strncpy( low, names[i], sizeof( low ));
+			for( char *c = low; *c; c++ ) *c = tolower( (unsigned char)*c );
+			if( !strstr( low, w )) all = false;
+		}
+		if( all ) return true;
+	}
+	return false;
 }
 
 // fake signs found for one server so far; also asks a second time for the name 2+ s
@@ -1954,9 +2085,13 @@ static CUtlVector<favlist_entry_t> s_QueryQueue;
 static int s_iQueryPos;
 static void PumpQueries( void )
 {
-	// 250 queries a second, whatever the frame rate. Faster bursts fill home routers'
-	// queues: at 1200/s a 60 ms server measured 500 ms, at 300/s it stayed at 63 ms.
-	// (one packet per server since 25.11.2026: 320 a second is the old 160 servers' load)
+	// at most PING_WINDOW questions waiting for an answer (each waits up to PING_WAIT s): the next one
+	// goes out when an answer comes in or a wait is over, so it goes as fast as the connection answers
+	// and slows down by itself on a slow one, instead of a fixed number a second whatever comes back
+	// (a fixed 320/s to thousands of servers can get a player blocked by the internet provider for a
+	// while). Never over 320 a second either: faster bursts fill home routers' queues (at 1200/s a
+	// 60 ms server measured 500 ms, at 300/s 63 ms).
+	#define PING_WINDOW 64 // (about 4 of 5 listed servers answer: a full list in 12-19 s)
 	static double budget, last;
 	DrainInfoQueue();
 	double now = EngFuncs::DoubleTime();
@@ -1964,7 +2099,15 @@ static void PumpQueries( void )
 	if( !s_QueryQueue.Count() || JoinInProgress()) { last = now; budget = 0; return; } // (picks up where it was after the join)
 	budget = Q_min( budget + ( now - last ) * 320.0, 32.0 );
 	last = now;
-	for( ; budget >= 1.0 && s_iQueryPos < s_QueryQueue.Count(); budget -= 1.0, s_iQueryPos++ )
+	// the questions still out: among the last ones sent (older ones are past their wait)
+	int waiting = 0;
+	for( int i = Q_max( 0, s_iQueryPos - 400 ); i < s_iQueryPos; i++ )
+	{
+		const favlist_entry_t &q = s_QueryQueue[i];
+		bool gs = !stricmp( q.prot, "gs" ) || !stricmp( q.prot, "goldsrc" );
+		if( gs && PingWaiting( q.sadr )) waiting++;
+	}
+	for( ; budget >= 1.0 && waiting < PING_WINDOW && s_iQueryPos < s_QueryQueue.Count(); budget -= 1.0, s_iQueryPos++, waiting++ )
 	{
 		const favlist_entry_t &q = s_QueryQueue[s_iQueryPos];
 		bool gs = !stricmp( q.prot, "gs" ) || !stricmp( q.prot, "goldsrc" );
@@ -2004,9 +2147,70 @@ struct block_t { char addr[32]; char note[96]; };
 static CUtlVector<block_t> s_Blocks;
 #define BLOCK_FILE "blocked_servers.txt"
 static bool ParseIPv4( const char *p, unsigned int *out, int *len );
+
+// "name: word|word + word" lines: hide every server whose name has all the "+" parts in it, each
+// part one of its "|" words; any letter case, Latin and Cyrillic (Russian, Ukrainian, Belarusian)
+struct namerule_t { char line[192]; char note[96]; };
+static CUtlVector<namerule_t> s_NameRules;
+// lower case, Latin and Cyrillic, into dst (UTF-8)
+static void LowerUtf8( char *dst, const char *src, int size )
+{
+	int n = 0;
+	const unsigned char *p = (const unsigned char *)src;
+	while( *p && n + 4 < size )
+	{
+		unsigned int c = *p, len = 1;
+		if( c >= 0xC0 && ( c >> 5 ) == 6 && p[1] ) { c = (( c & 0x1F ) << 6 ) | ( p[1] & 0x3F ); len = 2; }
+		else if( c >= 0x80 ) { dst[n++] = *p++; continue; } // other bytes as they are
+		if( c >= 'A' && c <= 'Z' ) c += 32;
+		else if( c >= 0x410 && c <= 0x42F ) c += 0x20;           // А-Я
+		else if( c >= 0x400 && c <= 0x40F ) c += 0x50;           // Ё, Є, І, Ї, Ў...
+		else if( c == 0x490 ) c = 0x491;                         // Ґ
+		if( c < 0x80 ) dst[n++] = c;
+		else { dst[n++] = 0xC0 | ( c >> 6 ); dst[n++] = 0x80 | ( c & 0x3F ); }
+		p += len;
+	}
+	dst[n] = 0;
+}
+static bool NameRuleMatches( const char *rule, const char *lowName )
+{
+	char low[192];
+	LowerUtf8( low, rule, sizeof( low ));
+	bool any = false;
+	for( char *part = low; part; )
+	{
+		char *next = strchr( part, '+' );
+		if( next ) *next++ = 0;
+		bool found = false, words = false;
+		for( char *w = part; w && !found; )
+		{
+			char *bar = strchr( w, '|' );
+			if( bar ) *bar++ = 0;
+			while( *w == ' ' ) w++;
+			int l = strlen( w );
+			while( l > 0 && w[l - 1] == ' ' ) w[--l] = 0;
+			if( *w ) { words = true; if( strstr( lowName, w )) found = true; }
+			w = bar;
+		}
+		if( words ) { if( !found ) return false; any = true; }
+		part = next;
+	}
+	return any;
+}
+static bool IsBlockedName( const char *name )
+{
+	if( !s_NameRules.Count() || !name || !*name ) return false;
+	char low[256];
+	LowerUtf8( low, name, sizeof( low ));
+	FOR_EACH_VEC( s_NameRules, i )
+		if( NameRuleMatches( s_NameRules[i].line + 5, low )) return true;
+	return false;
+}
+
 static void LoadBlocklist( void )
 {
 	s_Blocks.RemoveAll();
+	s_NameRules.RemoveAll();
 	int len = 0;
 	char *data = (char *)EngFuncs::COM_LoadFile( BLOCK_FILE, &len );
 	if( !data ) return;
@@ -2029,6 +2233,14 @@ static void LoadBlocklist( void )
 			const char *c = t + 2;
 			while( *c == ' ' ) c++;
 			Q_strncpy( note, c, sizeof( note ));
+		}
+		else if( !strncmp( t, "name:", 5 ))
+		{
+			namerule_t r;
+			Q_strncpy( r.line, t, sizeof( r.line ));
+			Q_strncpy( r.note, note, sizeof( r.note ));
+			s_NameRules.AddToTail( r );
+			note[0] = 0;
 		}
 		else if( ParseIPv4( t, &ip, &l ))
 		{
@@ -2090,11 +2302,19 @@ static void RemoveFromBlocklist( const char *addr )
 	EngFuncs::COM_FreeFile( data );
 	FOR_EACH_VEC( lines, i )
 	{
-		char buf[64];
+		char buf[200];
 		Q_strncpy( buf, lines[i].String(), sizeof( buf ));
 		char *t = buf; while( *t == ' ' || *t == '\t' ) t++;
-		char *e = t; while( *e && *e != ' ' && *e != '\t' && *e != '\r' && *e != '/' ) e++;
-		*e = 0;
+		if( !strncmp( addr, "name:", 5 ))
+		{
+			int tl = strlen( t );
+			while( tl > 0 && ( t[tl - 1] == '\r' || t[tl - 1] == ' ' || t[tl - 1] == '\t' )) t[--tl] = 0;
+		}
+		else
+		{
+			char *e = t; while( *e && *e != ' ' && *e != '\t' && *e != '\r' && *e != '/' ) e++;
+			*e = 0;
+		}
 		if( strcmp( t, addr )) continue;
 		lines.Remove( i );
 		if( i > 0 && !strncmp( lines[i - 1].String(), "//", 2 )) { lines.Remove( i - 1 ); i--; }
@@ -2304,7 +2524,7 @@ static void LoadFakeServerList( void )
 static bool IsFoundFake( const char *sadr );
 static bool IsFakeServer( const char *adrString, const char *info )
 {
-	if( IsFoundFake( adrString ) || IsBlockedAddr( adrString ))
+	if( IsFoundFake( adrString ) || IsBlockedAddr( adrString ) || IsBlockedName( Info_ValueForKey( info, "host" )))
 		return true;
 	unsigned int ip; int l;
 	if( ParseIPv4( adrString, &ip, &l ) && s_FakeIPs.Find( ip ) >= 0 ) // "a.b.c.d:port"
@@ -2662,7 +2882,7 @@ void CMenuGameListModel::AddServerToList( netadr_t adr, const char *info, bool i
 	if( vac ) { server.vac = vac; server.bots = bots; server.steam = ProbeSteam( EngFuncs::NET_AdrToString( adr )); }
 	server.steamOnly = ProbeSteamOnly( EngFuncs::NET_AdrToString( adr ));
 	server.fake = ProbeFake( EngFuncs::NET_AdrToString( adr ), server.name );
-	if( server.fake ) RememberFake( EngFuncs::NET_AdrToString( adr ), server.fake );
+	if( server.fake & ~FAKE_CLUSTER ) RememberFake( EngFuncs::NET_AdrToString( adr ), server.fake & ~FAKE_CLUSTER ); // (a join bunch: this session only)
 
 	if( !PassesFilters( server ))
 		return;
@@ -3105,6 +3325,7 @@ void CMenuServerBrowser::PumpPings( void )
 	static CUtlVector<netadr_t> list;
 	static int gen = -1, tab = -1, pos, round;
 	static double quiet, roundStart, last, budget;
+	static int pingedTop; // the top row when the rounds were made
 	double now = EngFuncs::DoubleTime();
 	int cur = tabSwitch.GetState();
 	if( gen != s_iSentGen || tab != cur )
@@ -3113,6 +3334,16 @@ void CMenuServerBrowser::PumpPings( void )
 		list.RemoveAll();
 		pos = round = 0;
 		quiet = now;
+	}
+	// scrolled to other rows (and stayed there a second): their pings rounds start
+	static int seenTop = -1;
+	static double topSince;
+	int topNow = Q_max( gameList.GetTopItem(), 0 );
+	if( topNow != seenTop ) { seenTop = topNow; topSince = now; }
+	else if( round >= 3 && now - topSince > 1.0 && abs( topNow - pingedTop ) >= gameList.GetNumRows() / 2 )
+	{
+		list.RemoveAll();
+		pos = round = 0;
 	}
 	if( m_bLanOnly || m_bNoQuery || cur < 0 || cur >= INTERNET_TAB_COUNT || round >= 3 )
 		return;
@@ -3125,13 +3356,13 @@ void CMenuServerBrowser::PumpPings( void )
 	{
 		if( round && now - roundStart < 2.2 )
 			return; // (PingCalm leaves a server alone for 2 s)
+		// only the rows on screen (and a few around them): pinging every listed server 3 more times
+		// was thousands of extra packets a refresh. Scrolling starts the rounds again for the new rows
 		int top = Q_max( gameList.GetTopItem(), 0 ), rows = gameListModel.servers.Count();
-		for( int i = 0; i < rows; i++ )
-			list.AddToTail( gameListModel.servers[( top + i ) % rows].adr );
-		// with a latency filter on, also the ones it hid: their first ping may have been too high
-		if( gameListModel.filterPing < MAX_PING )
-			FOR_EACH_VEC( buf, i )
-				if( gameListModel.FindAdr( buf[i].adr ) < 0 ) list.AddToTail( buf[i].adr );
+		int shown = Q_min( rows - top, gameList.GetNumRows() + 10 );
+		pingedTop = top;
+		for( int i = 0; i < shown; i++ )
+			list.AddToTail( gameListModel.servers[top + i].adr );
 		if( !list.Count())
 			return;
 		pos = 0; roundStart = last = now; budget = 0;
@@ -3223,6 +3454,26 @@ void CMenuServerBrowser::ShowBlacklist( void )
 		Q_strncpy( sv.ipstr, b.addr, sizeof( sv.ipstr ));
 		gameListModel.servers.AddToTail( sv );
 	}
+	FOR_EACH_VEC( s_NameRules, i )
+	{
+		const namerule_t &r = s_NameRules[i];
+		netadr_t adr;
+		char sadr[32];
+		snprintf( sadr, sizeof( sadr ), "0.0.0.%d:0", ( i % 250 ) + 1 ); // (not a server: a row of its own)
+		if( !EngFuncs::textfuncs.pNetAPI->StringToAdr( sadr, &adr )) continue;
+		char host[300], info[480];
+		snprintf( host, sizeof( host ), "%s   %s", r.line, r.note );
+		for( char *c = host; *c; c++ ) if( *c == '\\' ) *c = '/';
+		snprintf( info, sizeof( info ), "\\host\\%s\\map\\%s\\numcl\\0\\maxcl\\0\\gamedir\\%s",
+			host, T( "(every server with this in its name)" ), gMenu.m_gameinfo.gamefolder );
+		server_t sv( adr, info, false, true );
+		sv.UpdateData();
+		sv.SetPing( 0 );
+		sv.pingstr[0] = 0;
+		sv.clientsstr[0] = 0;
+		snprintf( sv.ipstr, sizeof( sv.ipstr ), "name:#%d", i ); // UnblockSelected: which rule
+		gameListModel.servers.AddToTail( sv );
+	}
 	gameListModel.Sort( COLUMN_NAME, true );
 	OnChangeSelectedServer();
 }
@@ -3281,8 +3532,14 @@ void CMenuServerBrowser::UnblockSelected( void )
 	if( !m_bBlacklistTab ) return;
 	int i = gameList.GetCurrentIndex();
 	if( !gameListModel.servers.IsValidIndex( i )) return;
-	char addr[40];
+	char addr[200];
 	Q_strncpy( addr, gameListModel.servers[i].ipstr, sizeof( addr ));
+	int rule;
+	if( sscanf( addr, "name:#%d", &rule ) == 1 ) // a name rule: its whole line
+	{
+		if( !s_NameRules.IsValidIndex( rule )) return;
+		Q_strncpy( addr, s_NameRules[rule].line, sizeof( addr ));
+	}
 	RemoveFromBlocklist( addr );
 	LoadFakeServerList();
 	ShowBlacklist(); // it shows up in the Internet list again after the next refresh
@@ -4163,6 +4420,22 @@ void CMenuServerBrowser::_Init( void )
 	tabSwitch.AddSwitch( "History" );
 
 	// message boxes
+	fakeTipsLink.szName = "How to spot a fake server?";
+	fakeTipsLink.onReleased = VoidCb( &CMenuServerBrowser::ShowFakeTips );
+	AddItem( fakeTipsLink );
+	fakeTipsBox.szTitle = "How to spot a fake server";
+	fakeTipsBox.SetDialogSize( 540, 430 );
+	fakeTipsBox.SetMessage(
+		"Fake servers make the list look busy and pull you in with made-up players. Signs to watch for:\n\n"
+		"- A generic name full of flashy symbols, or a mod's name instead of a real server name.\n\n"
+		"- The list shows players, but when you join it says the server is full, or sends you to another server.\n\n"
+		"- Nobody chats or talks on voice. Chat messages are generic, and nobody answers your questions.\n\n"
+		"- Every enemy plays the same way, with the same skill: bots made to look like people.\n\n"
+		"- Player names are random or generic, or the same names show up on many servers.\n\n"
+		"This game already hides many fakes. Found another one? Right-click it in the list and choose "
+		"\"Add server to blacklist\": it goes to the Blacklist tab, where you can also take it out again." );
+	fakeTipsBox.SetButtons( L( "GameUI_OK" ), NULL );
+	fakeTipsBox.Link( this );
 	msgBox.szTitle = LF( "ServerBrowser_Servers", "Servers" );
 	msgBox.SetMessage( L( "Join a network game will exit any current game, OK to exit?" ));
 	msgBox.SetButtons( L( "GameUI_OK" ), L( "GameUI_Cancel" ));
@@ -4462,7 +4735,20 @@ void CMenuServerBrowser::LayoutList( void )
 		gameList.szEmptyText = m_szFriendsEmpty;
 	else
 		gameList.szEmptyText = m_bBlacklistTab ? "No blocked servers. Right-click a server in another tab to add it here." : NULL;
+	// the title bar, between the title and the close button: after m_Base above, which puts every
+	// control back where it started (the button's start is empty: it is placed only here)
+	{
+		// as wide as its text needs (languages differ), right-aligned before the close button
+		int tw = (int)( TextWide( Font(), T( fakeTipsLink.szName )) / Q_max( 0.01f, uiStatic.scaleY )) + 20;
+		tw = bound( 120, tw, Q_max( 120, m_iW / 2 ));
+		fakeTipsLink.SetRect( m_iW - 32 - tw, 4, tw, 20 );
+	}
 	CalcItemsPositions();
+	{
+		ZoomScope zoom( Zoom( )); // the window's zoom, like its other controls (VidInit)
+		fakeTipsLink.CalcPosition();
+		fakeTipsLink.CalcSizes();
+	}
 	gameList.VidInit();
 }
 
@@ -4673,8 +4959,15 @@ void CMenuServerBrowser::Show()
 	gameListModel.Flush();
 	gameList.SetCurrentIndex( 0 );
 	gameList.bPicked = false;
-	gameList.SetSecondSort( -1 );
-	gameList.SetSortingColumn( COLUMN_PING );
+	// lowest ping first only the first time: after that the list keeps the player's sort (most
+	// players, name...) when it opens again, e.g. after joining a server and coming back
+	static bool sortSet;
+	if( !sortSet )
+	{
+		sortSet = true;
+		gameList.SetSecondSort( -1 );
+		gameList.SetSortingColumn( COLUMN_PING );
+	}
 	joinGame->SetGrayed( true );
 	viewGameInfo->SetGrayed( true );
 	favorite->SetGrayed( true );
@@ -4899,6 +5192,52 @@ void CMenuServerBrowser::AddServerToList( netadr_t adr, const char *info )
 					}
 				RememberFake( EngFuncs::NET_AdrToString( adr ), FAKE_FARM );
 				Con_DPrintf( "Copied servers hidden: %s, %d+ on %s with the same player count\n", ip, same + 1, probe.mapname );
+				gameListModel.Update();
+				OnChangeSelectedServer();
+				return;
+			}
+		}
+		// a farm with other communities' names: 3+ servers on this IP, every one nearly full (85% of the
+		// slots or more, 16+ slots: 28/32 is 87%), no bots declared, and their names share no word: one real community
+		// running several busy servers names them alike ("FRAGLIMIT.RU #1..#10"), a farm copies a
+		// different famous server's name on each port, maps changing (185.212.128.190, 16.12.2026)
+		int probeVac = 0, probeBots = 0;
+		ProbeExtra( EngFuncs::NET_AdrToString( adr ), &probeVac, &probeBots ); // (the bot count isn't in the row yet)
+		if( probeVac && probe.maxcl >= 16 && probe.numcl * 100 >= probe.maxcl * 85 && probeBots <= 0 )
+		{
+			char ip[48];
+			Q_strncpy( ip, EngFuncs::NET_AdrToString( adr ), sizeof( ip ));
+			char *colon = strrchr( ip, ':' ); if( colon ) *colon = 0;
+			int iplen = strlen( ip );
+			CUtlVector<const char *> names;
+			names.AddToTail( probe.name );
+			bool otherBusyOnly = true;
+			FOR_EACH_VEC( gameListModel.servers, k )
+			{
+				const server_t &o = gameListModel.servers[k];
+				const char *oa = EngFuncs::NET_AdrToString( o.adr );
+				if( o.pending_info || EngFuncs::NET_CompareAdr( &o.adr, &adr ) || strncmp( oa, ip, iplen ) || oa[iplen] != ':' )
+					continue;
+				int ov = 0, ob = 0;
+				ProbeExtra( oa, &ov, &ob );
+				if( !ov || o.maxcl < 16 || o.numcl * 100 < o.maxcl * 85 || ob > 0 ) { otherBusyOnly = false; break; }
+				names.AddToTail( o.name );
+			}
+			if( otherBusyOnly && names.Count() >= 3 && !NamesShareWord( names ))
+			{
+				CUtlVector<server_t> *lists[] = { &gameListModel.servers, &m_InternetServers[0] };
+				for( int l = 0; l < 2; l++ )
+					for( int k = lists[l]->Count() - 1; k >= 0; k-- )
+					{
+						const char *oa = EngFuncs::NET_AdrToString(( *lists[l] )[k].adr );
+						if( !strncmp( oa, ip, iplen ) && oa[iplen] == ':' )
+						{
+							if( l == 0 ) RememberFake( oa, FAKE_FARM );
+							if( l == 0 ) gameListModel.RemoveRow( k ); else lists[l]->Remove( k );
+						}
+					}
+				RememberFake( EngFuncs::NET_AdrToString( adr ), FAKE_FARM );
+				Con_DPrintf( "Copied-name farm hidden: %s, %d nearly full servers with unrelated names\n", ip, names.Count());
 				gameListModel.Update();
 				OnChangeSelectedServer();
 				return;

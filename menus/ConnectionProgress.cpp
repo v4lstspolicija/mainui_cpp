@@ -320,6 +320,36 @@ void CMenuConnectionProgress::Frame( void )
 	}
 }
 
+// the engine's step texts (cl_connect_stage, English): listed here so they are translated with the
+// menu's own texts (lang/extract.py reads this file). Keep in step with CL_SetConnectStage's callers.
+static const char *s_EngineStages[] =
+{
+	"Logging in with your Steam account",
+	"Contacting the server",
+	"Steam isn't available: joining without it",
+	"Server answered: getting server info (map, players, list of files)",
+	"Loading the map",
+	"Map loaded: waiting for the server to put you in the game",
+	"Checking which of the server's files you need",
+};
+// one step text in the player's language: the one with a number is translated as its pattern
+static void StageText( const char *raw, char *out, int size )
+{
+	int tries;
+	if( sscanf( raw, "Contacting the server: no answer yet, asking again (try %d)", &tries ) == 1 )
+	{
+		snprintf( out, size, T( "Contacting the server: no answer yet, asking again (try %d)" ), tries );
+		return;
+	}
+	for( size_t i = 0; i < sizeof( s_EngineStages ) / sizeof( s_EngineStages[0] ); i++ )
+		if( !strcmp( raw, s_EngineStages[i] ))
+		{
+			Q_strncpy( out, T( s_EngineStages[i] ), size );
+			return;
+		}
+	Q_strncpy( out, raw, size ); // a text this list doesn't know yet: as the engine wrote it
+}
+
 // "Getting server info: 3 s   (joining 7 s)", plus files the web address doesn't have
 void CMenuConnectionProgress::UpdateStage( void )
 {
@@ -338,15 +368,23 @@ void CMenuConnectionProgress::UpdateStage( void )
 	char extra[160] = "";
 	int missing = (int)EngFuncs::GetCvarFloat( "cl_dl_missing" );
 	if( missing > 0 )
-		snprintf( extra, sizeof( extra ), "\n%d file%s missing on the server's download site (skipped, the game plays without %s)",
-			missing, missing == 1 ? "" : "s", missing == 1 ? "it" : "them" );
+	{
+		extra[0] = '\n';
+		snprintf( extra + 1, sizeof( extra ) - 1, T( "Files missing on the server's download site: %d (skipped, the game plays without them)" ), missing );
+	}
 	// like the Windows game, towards the end of loading
 	// VAC-secured: known now (the server list, or the server's own answer): the shield block
 	if( JoinVac() != m_bVac )
 		VidInit();
 	if( m_iState == STATE_DOWNLOAD )
 		snprintf( m_szStage, sizeof( m_szStage ), T( "Downloading the server's files: %d s   (joining %d s)%s" ), step, all, extra );
-	else snprintf( m_szStage, sizeof( m_szStage ), "%s\nThis step %d s, joining %d s%s", m_szStageRaw, step, all, extra );
+	else
+	{
+		char stage[256], times[128];
+		StageText( m_szStageRaw, stage, sizeof( stage ));
+		snprintf( times, sizeof( times ), T( "This step %d s, joining %d s" ), step, all );
+		snprintf( m_szStage, sizeof( m_szStage ), "%s\n%s%s", stage, times, extra );
+	}
 
 	// how many lines at the label's width (word wrap like the label's): the window is made that tall,
 	// no text cut off or running out of it (the step text didn't fit in a fixed two lines)
@@ -458,7 +496,7 @@ void CMenuConnectionProgress::Connect( const char *server, bool fromMenu )
 		m_szDl[0] = m_szDlShown[0] = '\0'; // a new join: forget the previous server's download address
 		m_iJoinAt = m_iStageAt = uiStatic.realTime;
 		m_szStageRaw[0] = '\0';
-		Q_strncpy( m_szStage, "Starting", sizeof( m_szStage ));
+		Q_strncpy( m_szStage, T( "Starting" ), sizeof( m_szStage ));
 	}
 
 	if( !server )
@@ -512,8 +550,9 @@ void CMenuConnectionProgress::FormatTimeLeft( const char *comment )
 	if( secs >= 0 )
 	{
 		if( secs >= 60 )
-			snprintf( part, sizeof( part ), "%d:%02d remaining ", secs / 60, secs % 60 );
-		else snprintf( part, sizeof( part ), secs == 1 ? "%d second remaining " : "%d seconds remaining ", secs );
+			snprintf( part, sizeof( part ), T( "%d:%02d remaining" ), secs / 60, secs % 60 );
+		else snprintf( part, sizeof( part ), T( "%d s remaining" ), secs );
+		Append( part, " ", sizeof( part ));
 		Append( m_szTime, part, sizeof( m_szTime ));
 	}
 	if( size > 0 )

@@ -609,7 +609,19 @@ bool CSteamFrame::KeyDown( int key )
 			m_flZoomStart = Zoom();
 			return true;
 		}
-		if( UI_CursorInRect( m_scPos.x, m_scPos.y, m_scSize.w, S( FRAME_TITLE_H )))
+		// a control placed in the title bar (the server list's "How to spot a fake server?") gets its
+		// click: it isn't the start of dragging the window
+		bool onControl = false;
+		FOR_EACH_VEC( m_pItems, i )
+		{
+			CMenuBaseItem *it = m_pItems[i];
+			Point ip = it->GetRenderPosition();
+			Size is = it->GetRenderSize();
+			if( it->IsVisible() && !( it->iFlags & ( QMF_INACTIVE | QMF_GRAYED )) && ip.y < m_scPos.y + S( FRAME_TITLE_H ) &&
+				UI_CursorInRect( ip.x, ip.y, is.w, is.h ))
+				onControl = true;
+		}
+		if( !onControl && UI_CursorInRect( m_scPos.x, m_scPos.y, m_scSize.w, S( FRAME_TITLE_H )))
 		{
 			m_bDragging = true;
 			m_DragStart = Point( uiStatic.cursorX, uiStatic.cursorY );
@@ -743,6 +755,47 @@ void CSteamCopyLabel::Draw()
 	{
 		int hx = m_scPos.x + Q_min( tw, textW ) + S( 8 );
 		Text( SmallFont(), hx, m_scPos.y, hw, m_scSize.h, hint, copied ? 0xFF8CD25A : DimText, QM_LEFT );
+	}
+}
+
+// ---------------------------------------------------------------------
+// CSteamLink
+
+CSteamLink::CSteamLink()
+{
+	iFlags &= ~QMF_INACTIVE;
+	bSmall = true;
+}
+
+bool CSteamLink::OverText() const
+{
+	if( !szName || !*szName || !IsVisible( )) return false;
+	int tw = Q_min( TextWide( SmallFont(), szName ), m_scSize.w );
+	return uiStatic.cursorX >= m_scPos.x + m_scSize.w - tw - S( 2 ) && uiStatic.cursorX < m_scPos.x + m_scSize.w
+		&& uiStatic.cursorY >= m_scPos.y && uiStatic.cursorY < m_scPos.y + m_scSize.h;
+}
+
+bool CSteamLink::KeyDown( int key )
+{
+	if( UI::Key::IsLeftMouse( key ) && OverText( ))
+	{
+		_Event( QM_RELEASED );
+		return true;
+	}
+	return BaseClass::KeyDown( key );
+}
+
+void CSteamLink::Draw()
+{
+	if( !szName || !*szName ) return;
+	bool hover = OverText();
+	int tw = Q_min( TextWide( SmallFont(), szName ), m_scSize.w );
+	int x = m_scPos.x + m_scSize.w - tw;
+	Text( SmallFont(), x, m_scPos.y, tw + S( 2 ), m_scSize.h, szName, hover ? BrightText : color, QM_LEFT );
+	if( hover )
+	{
+		int uy = m_scPos.y + ( m_scSize.h + SmallTall()) / 2 - Q_max( 1, S( 1 ));
+		UI_FillRect( x, uy, tw, Q_max( 1, S( 1 )), BrightText );
 	}
 }
 
@@ -1067,6 +1120,9 @@ void CSteamEntry::Draw()
 	UI::Scissor::PushScissor( Point( x + 1, y + 1 ), Size( w - 2, h - 2 ));
 	const char *shown = text + m_iViewScroll;
 	unsigned int col = ( iFlags & QMF_GRAYED ) ? BorderDark : BaseText;
+	if( !focused ) bAllSelected = false; // clicked elsewhere
+	if( bAllSelected && *shown ) // Cmd+A: the text on the selection colour
+		UI_FillRect( tx, y + S( 3 ), g_FontMgr->GetTextWideScaled( f, shown, tall, strlen( shown )), h - S( 6 ), SelectionBG );
 	if( *shown )
 		UI_DrawString( f, tx, y - Q_max( 1, S( 2 )), 4096, h, shown, col, tall, QM_LEFT, ETF_FORCECOL | ETF_NO_WRAP | ETF_NOSIZELIMIT );
 

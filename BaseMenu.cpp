@@ -772,7 +772,7 @@ void UI_UpdateMenu( float flTime )
 #ifdef UI_SCRIPT
 // Test builds only (cmake -DCMAKE_CXX_FLAGS=-DUI_SCRIPT): plays the file named in the environment
 // variable UI_SCRIPT. One line each, "seconds" counts from the line before:
-//   <seconds> move x y | down key | up key | cmd console command
+//   <seconds> move x y | down key | up key | char code (22 = Cmd/Ctrl+V) | cmd console command
 static bool s_bScriptMove;
 static FILE *s_pScript;
 static bool UI_ScriptOn( void ) { return s_pScript != NULL; }
@@ -809,6 +809,7 @@ static void UI_ScriptFrame( void )
 		s_bScriptMove = true; UI_MouseMove( cx, cy ); s_bScriptMove = false;
 		if( sscanf( rest, "down %d", &a ) == 1 ) UI_KeyEvent( a, 1 );
 		else if( sscanf( rest, "up %d", &a ) == 1 ) UI_KeyEvent( a, 0 );
+		else if( sscanf( rest, "char %d", &a ) == 1 ) { void UI_CharEvent( int key ); UI_CharEvent( a ); }
 		else if( !strncmp( rest, "cmd ", 4 )) EngFuncs::ClientCmdF( false, "%s\n", rest + 4 );
 		at = now > at + 1 ? now : at;
 		if( strncmp( rest, "move", 4 )) break; // keys: one a frame, like a person

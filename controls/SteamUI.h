@@ -174,6 +174,18 @@ private:
 	float m_flCopiedAt;
 };
 
+// a link: small text, right-aligned in its box, underlined under the pointer; a click fires onReleased
+class CSteamLink : public CSteamLabel
+{
+public:
+	typedef CSteamLabel BaseClass;
+	CSteamLink();
+	void Draw() override;
+	bool KeyDown( int key ) override;
+private:
+	bool OverText() const;
+};
+
 // ProgressBar: sunken track, BrightControlText segments (vgui2 ProgressBar)
 class CSteamProgress : public CMenuBaseItem
 {

@@ -107,6 +107,8 @@ void CMenuField::_Event( int ev )
 CMenuField::Paste
 ================
 */
+void UI_CopyToClipboard( const char *text ); // ServerBrowser.cpp
+
 void CMenuField::Paste( void )
 {
 	char	*str;
@@ -115,10 +117,24 @@ void CMenuField::Paste( void )
 	str = EngFuncs::GetClipboardData ();
 	if( !str ) return;
 
-	// send as if typed, so insert / overstrike works properly
+	if( bAllSelected )
+	{
+		Clear(); // Cmd+A, Cmd+V: the pasted text replaces it all
+		bAllSelected = false;
+	}
+
+	// send as if typed, so insert / overstrike works properly; whole letters only: a letter of
+	// several bytes (Cyrillic, Chinese...) that doesn't fit any more stops the paste, it isn't cut in half
 	pasteLen = strlen( str );
-	for( i = 0; i < pasteLen; i++ )
-		Char( str[i] );
+	for( i = 0; i < pasteLen; )
+	{
+		unsigned char c = str[i];
+		int n = c < 0x80 ? 1 : ( c >> 5 ) == 6 ? 2 : ( c >> 4 ) == 14 ? 3 : ( c >> 3 ) == 30 ? 4 : 1;
+		if( n > 1 && (int)strlen( szBuffer ) + n > iMaxLength - 1 )
+			break;
+		for( int k = 0; k < n && i < pasteLen; k++, i++ )
+			Char( (unsigned char)str[i] ); // (signed: every byte of a non-Latin letter read as negative and dropped)
+	}
 }
 
 /*
@@ -149,6 +165,22 @@ bool CMenuField::KeyDown( int key )
 		EngFuncs::SetTextInputBuffer( szBuffer );
 		UI_EnableTextInput( true );
 		return true;
+	}
+
+	// all selected (Cmd+A): Backspace / Delete remove it all, moving the cursor or clicking unselects
+	if( bAllSelected )
+	{
+		if( UI::Key::IsBackspace( key ) || UI::Key::IsDelete( key, true ))
+		{
+			Clear();
+			bAllSelected = false;
+			SetCvarString( szBuffer );
+			_Event( QM_CHANGED );
+			return true;
+		}
+		if( UI::Key::IsLeftArrow( key ) || UI::Key::IsRightArrow( key ) || UI::Key::IsHome( key ) ||
+			UI::Key::IsEnd( key ) || UI::Key::IsLeftMouse( key ))
+			bAllSelected = false;
 	}
 
 	// clipboard paste
@@ -289,10 +321,25 @@ void CMenuField::Char( int key )
 		// ctrl-v is paste
 		Paste();
 	}
+	else if(( key == 'c' - 'a' + 1 || key == 'x' - 'a' + 1 ) && EngFuncs::KEY_IsDown( K_WIN ))
+	{
+		// Cmd+C copies the text, Cmd+X cuts it, like any Mac text box (all of it: there is no
+		// selection of a part). Never a password.
+		if( !bHideInput && szBuffer[0] ) UI_CopyToClipboard( szBuffer );
+		bAllSelected = false;
+		if( key == 'x' - 'a' + 1 && !bHideInput )
+		{
+			Clear( );
+			SetCvarString( szBuffer );
+			_Event( QM_CHANGED );
+		}
+		return;
+	}
 	else if( key == 'c' - 'a' + 1 )
 	{
 		// ctrl-c clears the field
 		Clear( );
+		bAllSelected = false;
 		SetCvarString( szBuffer );
 		_Event( QM_CHANGED );
 		return;
@@ -300,9 +347,17 @@ void CMenuField::Char( int key )
 
 	len = strlen( szBuffer );
 
+	if( key == 'a' - 'a' + 1 && EngFuncs::KEY_IsDown( K_WIN ))
+	{
+		// Cmd+A selects all the text, like on the Mac: what is typed or pasted next replaces it
+		bAllSelected = len > 0;
+		iCursor = len;
+		return;
+	}
 	if( key == 'a' - 'a' + 1 )
 	{
 		// ctrl-a is home
+		bAllSelected = false;
 		iCursor = 0;
 		iScroll = 0;
 	}
@@ -325,6 +380,13 @@ void CMenuField::Char( int key )
 	else if( key < 32 )	// non-printable
 	{
 		return;
+	}
+
+	if( bAllSelected )
+	{
+		Clear(); // typing over all of it (Cmd+A)
+		bAllSelected = false;
+		len = 0;
 	}
 
 	if( eLetterCase == QM_LOWERCASE )

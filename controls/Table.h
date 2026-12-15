@@ -60,6 +60,7 @@ public:
 	int GetCurrentIndex() { return iCurItem; }
 	// for lists that change under the user: move selection/scroll without auto-scrolling
 	int GetTopItem() const { return iTopItem; }
+	int GetNumRows() const { return iNumRows; } // rows the table shows at once
 	void SetTopItem( int top )
 	{
 		int maxTop = m_pModel ? m_pModel->GetRows() - iNumRows : 0;

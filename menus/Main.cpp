@@ -92,9 +92,11 @@ private:
 	CMenuAction	stFindServers;
 	CMenuAction	stOptions;
 	CMenuAction	stQuit;
+	CMenuAction	stServers; // "Servers" above the Steam mark (bottom right), like the Windows build: the server list
 	CMenuBitmap	stLogo;
 	CMenuBitmap	stSteam; // the Steam mark in the bottom right corner, like the Windows build
 	HFont		stFont = 0;
+	HFont		svFont = 0; // "Servers": the old Steam font (Tahoma), small, like the Steam mark under it
 	void SteamStyle( CMenuAction &item, const char *label );
 
 	// buttons on top right. Maybe should be drawn if fullscreen == 1?
@@ -352,6 +354,13 @@ void CMenuMain::_Init( void )
 	AddItem( stOptions );
 	AddItem( stQuit );
 	AddItem( stLogo );
+	SteamStyle( stServers, T( "Servers" ));
+	stServers.eTextAlignment = QM_RIGHT;
+	stServers.iFlags = 0; // no shadow; grey, white under the mouse, like the Steam mark's pictures
+	stServers.colorBase = PackRGBA( 190, 190, 190, 255 );
+	stServers.colorFocus = PackRGBA( 255, 255, 255, 255 );
+	stServers.onReleased = UI_InternetGames_Menu;
+	AddItem( stServers );
 	// Steam's own picture from the game files (grey, white under the mouse): opens the Steam app
 	stSteam.SetPicture( "resource/steam_menu.tga", "resource/steam_menu_mouseover.tga" );
 	stSteam.SetRenderMode( QM_DRAWTRANS, QM_DRAWTRANS, QM_DRAWTRANS );
@@ -440,6 +449,7 @@ void CMenuMain::VidInit( bool connected )
 		if( !stFont || tall != stTall || stGen != g_FontMgr->m_iGeneration )
 		{
 			stFont = CFontBuilder( "Trebuchet MS Bold", 24 * uiStatic.scaleY, 1000 ).Create();
+			svFont = CFontBuilder( "Tahoma", 13 * uiStatic.scaleY, 700 ).Create();
 			stTall = tall;
 			stGen = g_FontMgr->m_iGeneration;
 		}
@@ -472,9 +482,14 @@ void CMenuMain::VidInit( bool connected )
 	stPlayerList.SetVisibility( connected && !stSingle );
 
 	stLogo.SetRect( sx - 3, 730, 207, 32 );
-	// 70% of the picture (196x32): its "STEAM" letters about as tall as the game logo's small ones,
-	// centred on the game logo's row (730..762), the same distance from the right edge as the logo from the left
-	stSteam.SetRect( uiStatic.width - 137 - ( sx - 3 ), 735, 137, 22 );
+	// in the corner, as small as the Windows build's (measured from its screenshot: 90x15, 21 from the
+	// right and bottom edges, "Servers" in small bold letters just above it)
+	stSteam.SetRect( uiStatic.width - 90 - 21, 768 - 21 - 15, 90, 15 );
+	// right-aligned with the Steam mark, one row above it
+	// (as wide as the longest translation, "Servidores": no click area far left of the word)
+	stServers.SetRect( uiStatic.width - 180 - 21, 768 - 21 - 15 - 20, 180, 16 );
+	stServers.font = svFont;
+	stServers.charSize = 13;
 
 	// now figure out what's visible
 	resumeGame.SetVisibility( connected );
