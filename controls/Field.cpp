@@ -476,6 +476,7 @@ void CMenuField::Draw( void )
 
 	textHeight = y - (m_scChSize * 1.5f);
 	UI_DrawString( font, m_scPos.x, textHeight, m_scSize.w, m_scChSize, szName, uiColorHelp, m_scChSize, QM_LEFT, textflags | ETF_FORCECOL );
+	NoTranslate raw; // from here on what the player typed, as typed (the label above is translated)
 
 	if( iFlags & QMF_GRAYED )
 	{

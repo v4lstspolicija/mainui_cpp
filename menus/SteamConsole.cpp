@@ -155,6 +155,8 @@ public:
 			return;
 		}
 		int nameW = Q_min( w / 3, S( 200 )), valW = S( 90 );
+		const char *alias = T( "(alias)" );
+		NoTranslate raw; // command names and their engine descriptions, as they are
 		for( int i = 0; i < rows && top + i < shown.Count(); i++ )
 		{
 			const sugg_t &e = shown[top + i];
@@ -164,7 +166,7 @@ public:
 			Text( Font(), x + S( 6 ), ry, nameW - S( 8 ), rowH, e.name.String(), BrightText );
 			char v[96] = "";
 			if( e.kind == 1 ) snprintf( v, sizeof( v ), "= %s", e.value.String());
-			else if( e.kind == 2 ) Q_strncpy( v, "(alias)", sizeof( v ));
+			else if( e.kind == 2 ) Q_strncpy( v, alias, sizeof( v ));
 			Text( Font(), x + nameW, ry, valW - S( 6 ), rowH, v, BaseText );
 			Text( Font(), x + nameW + valW, ry, w - nameW - valW - S( 8 ), rowH, e.desc.String(), DimText );
 		}
@@ -256,6 +258,7 @@ static unsigned int LineColor( const char *s )
 
 void CConsoleHistory::AddWrapped( const char *line, unsigned int color, int textW, const conspan_t *spans )
 {
+	NoTranslate raw; // measured as it is drawn: as printed
 	char buf[1024];
 	const char *p = line;
 	if( !*p )
@@ -450,6 +453,7 @@ void CConsoleHistory::Draw()
 	int rows = VisibleRows();
 	int first = m_Rows.Count() - rows - m_iScroll;
 	int ry = y + S( 3 );
+	NoTranslate raw; // the console's own text, as the game printed it
 	for( int r = 0; r < rows; r++ )
 	{
 		int i = first + r;

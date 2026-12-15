@@ -188,6 +188,14 @@ const char *T( const char *szStr ) __attribute__(( format_arg( 1 )));
 const char *T( const char *szStr );
 #endif
 extern bool g_bNoTranslate; // set while drawing text the player typed (fields)
+// text drawn as it is, never looked up as a menu text: console lines, typed text, names...
+// (a console line or a name that happens to be a menu text was shown translated)
+struct NoTranslate
+{
+	bool old;
+	NoTranslate() : old( g_bNoTranslate ) { g_bNoTranslate = true; }
+	~NoTranslate() { g_bNoTranslate = old; }
+};
 
 inline size_t Q_strncpy( char *dst, const char *src, size_t size )
 {
