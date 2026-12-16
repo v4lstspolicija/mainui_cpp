@@ -92,7 +92,7 @@ const char *T( const char *szStr )
 	while( *p && !(( *p >= 'A' && *p <= 'Z' ) || ( *p >= 'a' && *p <= 'z' ))) p++;
 	if( !*p )
 		return szStr;
-	char key[2048];
+	char key[8192]; // long help texts (the fake-server tips are over 2000 characters)
 	key[0] = '@';
 	Q_strncpy( key + 1, szStr, sizeof( key ) - 1 );
 	int i = hashed_cmds.Find( key );
@@ -355,7 +355,7 @@ static void ByteSwapUTF16File( uint16_t *head, size_t len )
 // optional: a file the game may not have (mainui_, serverbrowser_, extras_): no message when missing
 static void Localize_AddToDictionary( const char *name, const char *lang, bool optional = false )
 {
-	char filename[64], token[4096];
+	char filename[64], token[8192];
 	char *pfile, *afile = nullptr, *pFileBuf;
 	int i = 0, buflen, charlen;
 	bool isUtf16 = false;
@@ -471,7 +471,7 @@ static void Localize_AddToDictionary( const char *name, const char *lang, bool o
 		if( !strcmp( token, "}" ))
 			break;
 
-		char szLocString[4096];
+		char szLocString[8192];
 		pfile = EngFuncs::COM_ParseFile( pfile, szLocString, sizeof( szLocString ));
 
 		if( !strcmp( szLocString, "}" ))

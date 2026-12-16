@@ -153,6 +153,7 @@ enum
 	COLUMN_LASTPLAYED, // History: when the player last joined it
 	COLUMN_FRIENDS,    // Friends: the Steam friends playing there
 	COLUMN_STEAMONLY,  // "#steam" when the server lets in only players logged in with Steam
+	COLUMN_GAME,       // the game; "(Xash)" after it for Xash3D servers (their own protocol)
 	COLUMN_LAST
 };
 
@@ -282,6 +283,7 @@ int server_t::CmpCol( int col, bool asc, bool steps, const server_t &a, const se
 	case COLUMN_PASSWORD: r = (int)b.havePassword - (int)a.havePassword; break;
 	case COLUMN_BOTS: r = ( b.bots > 0 ) - ( a.bots > 0 ); break;
 	case COLUMN_STEAMONLY: r = ( b.steamOnly != 0 ) - ( a.steamOnly != 0 ); break;
+	case COLUMN_GAME: r = (int)a.isGoldSrc - (int)b.isGoldSrc; break;
 	}
 	return asc ? r : -r;
 }
@@ -637,6 +639,13 @@ public:
 		case COLUMN_LASTPLAYED: return LastPlayedText( HistoryWhen( EngFuncs::NET_AdrToString( servers[line].adr )));
 		case COLUMN_FRIENDS: return FriendNames( EngFuncs::NET_AdrToString( servers[line].adr ));
 		case COLUMN_STEAMONLY: return servers[line].steamOnly ? "#steam" : NULL;
+		case COLUMN_GAME:
+		{
+			static char xash[96];
+			if( servers[line].isGoldSrc ) return gMenu.m_gameinfo.title;
+			snprintf( xash, sizeof( xash ), "%s (Xash)", gMenu.m_gameinfo.title );
+			return xash;
+		}
 		default: return NULL;
 		}
 	}
@@ -728,7 +737,7 @@ public:
 	{
 		return col == COLUMN_NAME || col == COLUMN_MAP || col == COLUMN_PLAYERS || col == COLUMN_PING || col == COLUMN_IP ||
 			col == COLUMN_COUNTRY || col == COLUMN_LASTPLAYED || col == COLUMN_SECURE || col == COLUMN_PASSWORD ||
-			col == COLUMN_BOTS || col == COLUMN_STEAMONLY;
+			col == COLUMN_BOTS || col == COLUMN_STEAMONLY || col == COLUMN_GAME;
 	}
 	// Shift+click on a second header: sorted by the first, and by this one where the first is equal
 	int m_iSecondCol = -1;
@@ -2086,6 +2095,39 @@ static void LoadSteamList( void )
 	Con_DPrintf( "Steam server list: %d servers, %d hidden as spam\n", s_SteamList.Count(), s_iSteamHidden );
 }
 
+// Xash3D servers (their own protocol 49): the engine's "xash_serverlist" saves the Xash3D list of
+// this game (xash.su) to xash_servers.txt; its "ip" rows join the Internet tab's queue with
+// protocol 49 (asked by the engine, with the same blocklist and fake checks). Its "gs" rows are
+// GoldSrc servers that Steam's list already has or left out: not used.
+static bool s_bXashWaiting; // asked for the list during this refresh, none on disk yet
+static double s_flXashFetched, s_flXashPoll;
+static int AddXashList( CUtlVector<favlist_entry_t> &out )
+{
+	int len = 0, added = 0;
+	char *data = (char *)EngFuncs::COM_LoadFile( "xash_servers.txt", &len );
+	if( !data ) return -1;
+	char *p = data;
+	while( p && *p )
+	{
+		char *e = strchr( p, '\n' );
+		if( e ) *e = 0;
+		char kind[8], sadr[128];
+		if( p[0] != '#' && sscanf( p, "%7s %127s", kind, sadr ) == 2 && !stricmp( kind, "ip" ))
+		{
+			bool have = false;
+			FOR_EACH_VEC( out, i ) if( !strcmp( out[i].sadr, sadr )) { have = true; break; }
+			if( !have && !IsFoundFake( sadr ) && !IsBlockedAddr( sadr ))
+			{
+				out.InsertBefore( 0, favlist_entry_t( sadr, "49", false ));
+				added++;
+			}
+		}
+		p = e ? e + 1 : NULL;
+	}
+	EngFuncs::COM_FreeFile( data );
+	return added;
+}
+
 // joining a server (contacting it, its info and files, the map): the list's own queries wait. The
 // list stays open behind the connect window and kept asking thousands of servers, which filled the
 // home router while the game was joining: the server answered after 12 s, the first downloads hung
@@ -3279,6 +3321,17 @@ void CMenuServerBrowser::RefreshList()
 			LoadSteamList();
 			UpdateCountryCounts();
 		}
+		if( tabSwitch.GetState() == 0 )
+		{
+			// the Xash3D servers too: the saved list now, a fresh one for later (every 10 minutes)
+			s_bXashWaiting = AddXashList( s_SteamList ) < 0;
+			double now = EngFuncs::DoubleTime();
+			if( !s_flXashFetched || now - s_flXashFetched > 600 )
+			{
+				s_flXashFetched = now;
+				EngFuncs::ClientCmd( false, "xash_serverlist\n" );
+			}
+		}
 		if( tabSwitch.GetState() == 0 && s_SteamList.Count())
 		{
 			QueryServerList( s_SteamList );
@@ -3290,8 +3343,7 @@ void CMenuServerBrowser::RefreshList()
 			QueryServerList( historyList );
 		else if( tabSwitch.GetState() == 1 )
 			AskFriends(); // the servers are queried when Steam's answer is in
-		// Internet: only Valve's list (steam_servers.txt). The Xash3D community masters
-		// (xash.su etc.) are not used: they aren't the official list.
+		// Internet: Valve's list (steam_servers.txt) and the Xash3D servers (xash_servers.txt)
 
 
 		refreshTime2 = uiStatic.realTime + (EngFuncs::GetCvarFloat("cl_nat") ? 4000:1000);
@@ -3313,6 +3365,21 @@ void CMenuServerBrowser::RetryMissing( void )
 		m_flFinalSort = 0;
 		if( !gameListModel.Anchored())
 			gameListModel.Sort( gameListModel.SortColumn(), gameListModel.SortAscend());
+	}
+	// the first Xash3D list arrived while this refresh runs: its servers are asked now
+	if( s_bXashWaiting && tabSwitch.GetState() == 0 && EngFuncs::DoubleTime() > s_flXashPoll )
+	{
+		s_flXashPoll = EngFuncs::DoubleTime() + 1.0;
+		CUtlVector<favlist_entry_t> fresh;
+		FOR_EACH_VEC( s_SteamList, i ) fresh.AddToTail( s_SteamList[i] );
+		int n = AddXashList( fresh );
+		if( n >= 0 )
+		{
+			s_bXashWaiting = false;
+			CUtlVector<favlist_entry_t> add;
+			for( int i = 0; i < n; i++ ) { s_SteamList.AddToTail( fresh[i] ); add.AddToTail( fresh[i] ); }
+			if( add.Count()) { QueryServerList( add ); s_bSteamActive = true; }
+		}
 	}
 	if( m_bRetried || !s_bSteamActive || tabSwitch.GetState() != 0 )
 		return;
@@ -3627,16 +3694,10 @@ void CMenuServerBrowser::OnTabSwitch()
 {
 	int idx = tabSwitch.GetState();
 
-	switch( idx )
-	{
-	case 0: // Direct
-	case 1: // NAT
-		EngFuncs::CvarSetValue( "cl_nat", idx );
-		break;
-	default: // Favorites and History
-		EngFuncs::CvarSetValue( "cl_nat", 0.0f );
-		break;
-	}
+	// slot 1 is Friends now (it was "NAT"): never turn on the engine's NAT mode from a tab
+	// (it greyed "Add to favorites" and slowed refresh after a visit to Friends)
+	(void)idx;
+	if( EngFuncs::GetCvarFloat( "cl_nat" ) != 0.0f ) EngFuncs::CvarSetValue( "cl_nat", 0.0f );
 
 	SaveTabView();
 	ClearList();
@@ -4019,7 +4080,8 @@ void CMenuServerBrowser::_Init( void )
 	gameList.SetDisplayColumn( 3, COLUMN_STEAMONLY, "#steam", 20.0f, true );
 	gameList.SetDisplayColumn( 4, COLUMN_PLAYERS, m_szPlayersHeader, 100.0f, true ); // wide enough for "Players (13829)", a sort number and arrow
 	gameList.SetDisplayColumn( 5, COLUMN_NAME, m_szServersHeader, 1.0f, false );
-	gameList.SetDisplayColumn( 6, -1, LF( "ServerBrowser_Game", "Game" ), 119.0f, true, gMenu.m_gameinfo.title );
+	gameList.SetupColumn( COLUMN_GAME, "", 0, true );
+	gameList.SetDisplayColumn( 6, COLUMN_GAME, LF( "ServerBrowser_Game", "Game" ), 150.0f, true );
 	gameList.SetDisplayColumn( 7, COLUMN_MAP, LF( "ServerBrowser_Map", "Map" ), 96.0f, true );
 	gameList.SetupColumn( COLUMN_COUNTRY, "", 0, true );
 	gameList.SetDisplayColumn( 8, COLUMN_COUNTRY, "Country", 52.0f, true );
@@ -4089,6 +4151,7 @@ void CMenuServerBrowser::_Init( void )
 	tFilterGame.szName = gMenu.m_gameinfo.title;
 	PlaceOnPage( tFilterGame, "GameFilter", 68, 222, 164, 24, true );
 	tFilterGame.SetTextState( 1 );
+	PlaceOnPage( filterProtocol, "GameFilterCombo", 68, 222, 164, 24, true );
 	filterMapText.iMaxLength = 31;
 	filterMapText.bAllowColorstrings = false;
 	filterMapText.onChanged = VoidCb( &CMenuServerBrowser::FilterChanged );
@@ -4408,9 +4471,17 @@ void CMenuServerBrowser::_Init( void )
 		Q_strncpy( gameListModel.filterCountry, filterCountryList.GetValue(), sizeof( gameListModel.filterCountry ));
 	}
 	filterSecure.onChanged = VoidCb( &CMenuServerBrowser::FilterChanged );
-	// protocol isn't a Steam filter: kept internal (always all)
-	filterProtocol.AddItem( LF( "ServerBrowser_All", "All" ), 0 );
-	filterProtocol.SelectLast( false );
+	// Game: all, normal (GoldSrc) servers only, or Xash3D servers only (shown in the Game box)
+	{
+		static char xash[96];
+		snprintf( xash, sizeof( xash ), "%s (Xash)", gMenu.m_gameinfo.title );
+		filterProtocol.AddItem( LF( "ServerBrowser_All", "<All>" ), 0 );
+		filterProtocol.AddItem( gMenu.m_gameinfo.title, '2' );
+		filterProtocol.AddItem( xash, '1' );
+		EngFuncs::CvarRegister( "ui_sb_game", "0", FCVAR_ARCHIVE ); // remembered
+		filterProtocol.Select( bound( 0, (int)EngFuncs::GetCvarFloat( "ui_sb_game" ), 2 ), false );
+		filterProtocol.onChanged = VoidCb( &CMenuServerBrowser::FilterChanged );
+	}
 	chkNotFull.szName = LF( "ServerBrowser_ServerNotFull", "Server not full" );
 	PlaceOnPage( chkNotFull, "ServerFullFilterCheck", 444, 218, 184, 24, true );
 	chkNotFull.onChanged = VoidCb( &CMenuServerBrowser::FilterChanged );
@@ -4469,6 +4540,7 @@ void CMenuServerBrowser::_Init( void )
 	filterFull.SelectLast( false );
 	AddItem( lFilterGame );
 	AddItem( tFilterGame );
+	AddItem( filterProtocol );
 	AddItem( lFilterMap );
 	AddItem( filterMapText );
 	AddItem( lFilterName );
@@ -4498,16 +4570,26 @@ void CMenuServerBrowser::_Init( void )
 	fakeTipsLink.onReleased = VoidCb( &CMenuServerBrowser::ShowFakeTips );
 	AddItem( fakeTipsLink );
 	fakeTipsBox.szTitle = "How to spot a fake server";
-	fakeTipsBox.SetDialogSize( 540, 430 );
+	fakeTipsBox.SetDialogSize( 760, 600 ); // grows wider by itself where a language needs it
+	static const SteamSection fakeParts[] = { { "Signs to watch for", 1, 5 }, { "Where fakes come from", 6, 7 }, { "What this game checks for you", 8, 14 }, { "How to block them", 15, 15 } };
+	fakeTipsBox.SetSections( fakeParts, 4 );
 	fakeTipsBox.SetMessage(
-		"Fake servers make the list look busy and pull you in with made-up players. Signs to watch for:\n\n"
+		"A fake server is one that lies in the server list: it shows players who aren't really there, copies another server's name, or only exists to send you somewhere else. Fakes make the list look busy and pull you in.\n\n"
 		"- A generic name full of flashy symbols, or a mod's name instead of a real server name.\n\n"
 		"- The list shows players, but when you join it says the server is full, or sends you to another server.\n\n"
 		"- Nobody chats or talks on voice. Chat messages are generic, and nobody answers your questions.\n\n"
 		"- Every enemy plays the same way, with the same skill: bots made to look like people.\n\n"
 		"- Player names are random or generic, or the same names show up on many servers.\n\n"
-		"This game already hides many fakes. Found another one? Right-click it in the list and choose "
-		"\"Add server to blacklist\": it goes to the Blacklist tab, where you can also take it out again." );
+		"Fakes are rarely a single server. Usually one owner rents dozens of servers from cheap hosting companies in many countries and runs copies under different names, so you see the same thing wherever you look. The Country column shows where a server is rented, not where its owner lives.\n\n"
+		"In this game's own checks (December 2026), most of the fakes it caught were hosted in Turkey, Russia and Ukraine, then the USA, China, the UK, Spain, Poland and Bulgaria. Real servers run in all of these countries too, so the country alone proves nothing. The big hosting countries, like Germany, the Netherlands and France, have fakes too, just fewer of them.\n\n"
+		"- Big fake farms, with dozens or hundreds of copies on one address or one block of addresses, are already removed from the server list this game downloads, so they never reach your list. Known fakes and servers that stopped answering are left out too.\n\n"
+		"- Players with the very same connection time, or times in whole seconds: made-up players.\n\n"
+		"- 10 or more players who all \"joined\" within the same minute and a half: a made-up crowd.\n\n"
+		"- 3 or more servers on one address with the same map and the same player count: one server copied under other names.\n\n"
+		"- A server that answers with another server's name a few seconds later.\n\n"
+		"- More players than slots, or a name made only of blank characters.\n\n"
+		"- Servers on the built-in blacklist, including whole spam networks found by a word in their name, and servers that tried to change your keys.\n\n"
+		"Servers it catches stay hidden for 14 days. Found another fake? Right-click it in the list and choose \"Add server to blacklist\": it goes to the Blacklist tab, where you can also take it out again." );
 	fakeTipsBox.SetButtons( L( "GameUI_OK" ), NULL );
 	fakeTipsBox.Link( this );
 	msgBox.szTitle = LF( "ServerBrowser_Servers", "Servers" );
@@ -4588,7 +4670,8 @@ void CMenuServerBrowser::FilterChanged( void )
 	gameListModel.filterPing = filterPing.GetItem() / 1000.0f;
 	gameListModel.filterFull = filterFull.GetItem();
 	gameListModel.filterEmpty = filterEmpty.GetItem();
-	gameListModel.filterProtocol = 0;
+	gameListModel.filterProtocol = filterProtocol.GetItem();
+	EngFuncs::CvarSetValue( "ui_sb_game", (float)filterProtocol.GetSelected());
 	gameListModel.filterSecure = filterSecure.GetItem();
 	gameListModel.filterNoPassword = chkNoPassword.bChecked;
 	gameListModel.filterHideBots = chkHideBots.bChecked && m_iSteamTab == 0;
@@ -4669,6 +4752,8 @@ void CMenuServerBrowser::UpdateSummary( void )
 	static char buf[256];
 	// Steam shows the game filter first ("Counter-Strike; ...")
 	Q_strncpy( buf, gMenu.m_gameinfo.title, sizeof( buf ));
+	if( filterProtocol.GetItem() == '1' ) V_strncat( buf, " (Xash)", sizeof( buf ));
+	else if( filterProtocol.GetItem() == '2' ) V_strncat( buf, ", no Xash", sizeof( buf ));
 	V_strncat( buf, "; ", sizeof( buf ));
 	if( chkNotFull.bChecked ) V_strncat( buf, "not full; ", sizeof( buf ));
 	if( chkNotEmpty.bChecked ) V_strncat( buf, "not empty; ", sizeof( buf ));
@@ -4750,6 +4835,8 @@ void CMenuServerBrowser::FitFilterChecks( void )
 		lab[i]->pos.x -= over;
 		fld[i]->size.w = Q_max( 60, Q_min( fld[i]->size.w, lab[i]->pos.x - 8 - fld[i]->pos.x ));
 	}
+	filterProtocol.pos = tFilterGame.pos;
+	filterProtocol.size = tFilterGame.size;
 }
 
 void CMenuServerBrowser::LayoutList( void )
@@ -4782,11 +4869,11 @@ void CMenuServerBrowser::LayoutList( void )
 	gameListModel.filterHideCountries = chkHideCountries.bChecked;
 	Q_strncpy( gameListModel.hideCountries, hideCountryList.Marks(), sizeof( gameListModel.hideCountries ));
 	chkHideBots.SetGrayed( m_iSteamTab != 0 ); // only the Internet list
-	CMenuBaseItem *f[] = { &chkHideCountries, &hideCountryList, &chkHideBots, &chkSteamAccount, &lFilterGame, &tFilterGame, &lFilterMap, &filterMapText, &lFilterName, &filterNameText, &lFilterCountry, &filterCountryList, &lFilterLatency, &filterPing, &lFilterSecure, &filterSecure, &chkNotFull, &chkNotEmpty, &chkNoPassword };
+	CMenuBaseItem *f[] = { &chkHideCountries, &hideCountryList, &chkHideBots, &chkSteamAccount, &lFilterGame, &filterProtocol, &lFilterMap, &filterMapText, &lFilterName, &filterNameText, &lFilterCountry, &filterCountryList, &lFilterLatency, &filterPing, &lFilterSecure, &filterSecure, &chkNotFull, &chkNotEmpty, &chkNoPassword };
 	for( size_t i = 0; i < V_ARRAYSIZE( f ); i++ )
 		f[i]->SetVisibility( show );
 	lFilterProto.SetVisibility( false );
-	filterProtocol.SetVisibility( false );
+	tFilterGame.SetVisibility( false ); // the Game dropdown sits in its place
 
 	bool favTab = m_iSteamTab == 1;
 	btnAddServer.SetVisibility( favTab );
@@ -4899,7 +4986,7 @@ void CMenuServerBrowser::OnSteamTab( void )
 	bool lan = m_iSteamTab == 4;
 	bool wasLan = m_bLanOnly;
 	m_bLanOnly = lan;
-	gameListModel.filterProtocol = 0;
+	gameListModel.filterProtocol = filterProtocol.GetItem();
 
 	int state = 0;
 	if( m_iSteamTab == 1 ) state = 2;
@@ -4913,7 +5000,7 @@ void CMenuServerBrowser::OnSteamTab( void )
 		// (in the Game column's place: it only ever says Counter-Strike)
 		if( hist ) gameList.SetDisplayColumn( 6, COLUMN_LASTPLAYED, LF( "ServerBrowser_LastPlayed", "Last played" ), 119.0f, true );
 		else if( m_iSteamTab == 5 ) gameList.SetDisplayColumn( 6, COLUMN_FRIENDS, LF( "ServerBrowser_FriendsTab", "Friends" ), 119.0f, true );
-		else gameList.SetDisplayColumn( 6, -1, LF( "ServerBrowser_Game", "Game" ), 119.0f, true, gMenu.m_gameinfo.title );
+		else gameList.SetDisplayColumn( 6, COLUMN_GAME, LF( "ServerBrowser_Game", "Game" ), 150.0f, true );
 		if( hist && savedCol == -2 )
 		{
 			savedCol = gameList.GetSortingColumn(); savedAsc = gameList.IsAscend();
@@ -4928,6 +5015,15 @@ void CMenuServerBrowser::OnSteamTab( void )
 		}
 	}
 	LayoutList();
+
+	// leaving an Internet / Favorites / History / Friends list for LAN, Spectate or Blacklist: keep
+	// that list now, and don't let the page shown next be saved as it later (the Blacklist rows
+	// showed up under Internet)
+	if( lan || m_bNoQuery )
+	{
+		SaveTabView();
+		m_iShownTab = -1;
+	}
 
 	if( lan )
 	{

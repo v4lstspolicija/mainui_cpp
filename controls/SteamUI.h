@@ -432,6 +432,29 @@ private:
 	float m_flResizeStart[MAX_TABLE_COLUMNS];
 };
 
+// a box behind a group of settings (a sunken frame, a little darker); added before its
+// settings so they draw on top; clicks go through it
+class CSteamCard : public CMenuBaseItem
+{
+public:
+	CSteamCard() { iFlags |= QMF_INACTIVE; }
+	void Draw() override;
+};
+
+// a help text in boxes: the paragraphs (split at blank lines, after translation) first .. last
+// go into a box under a title; the others stay plain. A plain paragraph just before a box loses
+// its last sentence if that ends in ':' (it would only repeat the box's title)
+struct SteamSection { const char *title; int first, last; };
+class CSteamRichText : public CSteamLabel
+{
+public:
+	CSteamRichText() : sections( NULL ), numSections( 0 ) {}
+	void Draw() override;
+	int Layout( int x, int y, int w, bool draw ); // the height it needs, in screen pixels
+	const SteamSection *sections;
+	int numSections;
+};
+
 // VGUI message box ("Quit game?" etc.)
 class CSteamMessageBox : public CSteamFrame
 {
@@ -439,6 +462,8 @@ public:
 	typedef CSteamFrame BaseClass;
 	CSteamMessageBox();
 	void SetMessage( const char *msg ) { message.szName = msg; }
+	// the message in boxes; the window's height then follows the text (in any language)
+	void SetSections( const SteamSection *s, int n ) { message.sections = s; message.numSections = n; }
 	void SetButtons( const char *ok, const char *cancel ); // cancel == NULL: one button
 	CEventCallback onPositive;
 	CEventCallback onNegative;
@@ -447,7 +472,7 @@ public:
 protected:
 	void _Init() override;
 	void _VidInit() override;
-	CSteamLabel message;
+	CSteamRichText message;
 	CSteamButton ok, cancel;
 	bool m_bOneButton;
 };

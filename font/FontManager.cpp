@@ -557,6 +557,11 @@ bool CFontManager::FindFontDataFile( const char *name, int tall, int weight, int
 		Q_strncpy( dataFile, "gfx/fonts/FiraSans-Regular.ttf", dataFileChars );
 		return true;
 	}
+	else if( !strcmp( name, "Tahoma Bold" ))
+	{
+		Q_strncpy( dataFile, "gfx/fonts/tahomabd.ttf", dataFileChars );
+		return true;
+	}
 	else if( !strcmp( name, "Tahoma" ))
 	{
 		Q_strncpy( dataFile, "gfx/fonts/tahoma.ttf", dataFileChars );
@@ -585,6 +590,7 @@ byte *CFontManager::LoadFontDataFile( const char *vfspath, int *plen )
 	static const struct { const char *vfs, *mac[2]; } macFonts[] = {
 		{ "gfx/fonts/tahoma.ttf", { "/System/Library/Fonts/Supplemental/Tahoma.ttf", "/Library/Fonts/Tahoma.ttf" } },
 		{ "gfx/fonts/trebucbd.ttf", { "/System/Library/Fonts/Supplemental/Trebuchet MS Bold.ttf", "/Library/Fonts/Trebuchet MS Bold.ttf" } },
+		{ "gfx/fonts/tahomabd.ttf", { "/System/Library/Fonts/Supplemental/Tahoma Bold.ttf", "/Library/Fonts/Tahoma Bold.ttf" } },
 	};
 	for( size_t f = 0; !p && f < sizeof( macFonts ) / sizeof( macFonts[0] ); f++ )
 	{

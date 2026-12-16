@@ -12,6 +12,7 @@ the Free Software Foundation, either version 3 of the License, or
 #include "Utils.h"
 #include "keydefs.h"
 #include "Scissor.h"
+#include "utflib.h"
 
 CSteamPopup *g_pSteamPopup = NULL;
 
@@ -696,6 +697,131 @@ void CSteamLabel::Draw()
 	const char *t = bWrap ? szName : FitText( bSmall ? SmallFont() : Font(), szName, m_scSize.w, fit, sizeof( fit ));
 	Text( bSmall ? SmallFont() : Font(), m_scPos.x, m_scPos.y, m_scSize.w, m_scSize.h, t, color,
 		bWrap ? ( justify | QM_TOP ) : justify, bWrap );
+}
+
+// ---------------------------------------------------------------------
+// CSteamCard
+
+void CSteamCard::Draw()
+{
+	UI_FillRect( m_scPos.x, m_scPos.y, m_scSize.w, m_scSize.h, 0x16000000 );
+	Bevel( m_scPos.x, m_scPos.y, m_scSize.w, m_scSize.h, false );
+}
+
+// ---------------------------------------------------------------------
+// CSteamRichText
+
+void CSteamRichText::Draw()
+{
+	if( !numSections ) { CSteamLabel::Draw(); return; }
+	Layout( m_scPos.x, m_scPos.y, m_scSize.w, true );
+}
+
+// how many lines UI_DrawString makes of a text this wide (its word wrap, line breaks included)
+static int WrapLines( HFont f, const char *s, int tall, int w )
+{
+	int lines = 0, i = 0;
+	while( s[i] )
+	{
+		lines++;
+		int j = i, wide = 0, space = -1;
+		utfstate_t state;
+		while( s[j] )
+		{
+			if( s[j] == '\n' ) { j++; break; }
+			uint32_t ch = state.Decode((uint8_t)s[j] );
+			if( !ch ) { j++; continue; }
+			int cw = g_FontMgr->GetCharacterWidthScaled( f, ch, tall );
+			if( wide + cw > w )
+			{
+				if( space > i ) j = space + 1;
+				break;
+			}
+			if( ch == ' ' ) space = j;
+			wide += cw;
+			j++;
+		}
+		if( j == i ) j++; // a letter wider than the box: never stuck
+		i = j;
+	}
+	return lines;
+}
+
+int CSteamRichText::Layout( int x, int y, int w, bool draw )
+{
+	const char *all = T( szName );
+	if( !all || !*all ) return 0;
+	// the paragraphs
+	enum { MAXP = 32 };
+	const char *ps[MAXP]; int pl[MAXP], n = 0;
+	for( const char *p = all; *p && n < MAXP; )
+	{
+		const char *e = strstr( p, "\n\n" );
+		ps[n] = p; pl[n] = e ? (int)( e - p ) : (int)strlen( p ); n++;
+		if( !e ) break;
+		p = e + 2;
+	}
+	HFont f = Font(), hf = Font();
+	int tall = TallOf( f ), gap = S( 8 ), pad = S( 10 ), top = y;
+	char buf[2048];
+	auto para = [&]( int i, int px, int pw, bool trim ) -> int
+	{
+		int len = Q_min( pl[i], (int)sizeof( buf ) - 1 );
+		memcpy( buf, ps[i], len ); buf[len] = 0;
+		while( len > 0 && ( buf[len - 1] == ' ' || buf[len - 1] == '\n' )) buf[--len] = 0;
+		if( trim && len > 0 && ( buf[len - 1] == ':' || ( len >= 3 && !strcmp( buf + len - 3, "\xef\xbc\x9a" ))))
+		{
+			// cut back to the end of the sentence before (". " "! " "? " or a CJK full stop)
+			int cut = 0;
+			for( int k = len - 2; k > 0; k-- )
+			{
+				if(( buf[k] == '.' || buf[k] == '!' || buf[k] == '?' ) && buf[k + 1] == ' ' ) { cut = k + 1; break; }
+				if( k >= 2 && !memcmp( buf + k - 2, "\xe3\x80\x82", 3 )) { cut = k + 1; break; }
+			}
+			buf[cut] = 0;
+			len = cut;
+		}
+		if( !len ) return 0;
+		int h = WrapLines( f, buf, tall, pw ) * tall;
+		if( draw ) UI_DrawString( f, px, y, pw, h + tall, buf, BaseText, tall, QM_LEFT | QM_TOP, ETF_FORCECOL );
+		return h;
+	};
+	for( int i = 0; i < n; )
+	{
+		const SteamSection *sec = NULL;
+		for( int k = 0; k < numSections; k++ )
+			if( sections[k].first == i ) sec = &sections[k];
+		if( !sec )
+		{
+			bool before = false; // just before a box
+			for( int k = 0; k < numSections; k++ ) if( sections[k].first == i + 1 ) before = true;
+			int h = para( i, x, w, before );
+			if( h ) y += h + gap;
+			i++;
+			continue;
+		}
+		int y0 = y, last = Q_min( sec->last, n - 1 );
+		// the box's height first, then the box under the text
+		int saveY = y;
+		bool saveDraw = draw;
+		draw = false;
+		y += pad + TallOf( hf ) + S( 6 );
+		for( int k = i; k <= last; k++ ) { int h = para( k, x + pad, w - pad * 2, false ); if( h ) y += h + S( 6 ); }
+		int boxH = y - y0 + pad - S( 6 );
+		draw = saveDraw;
+		y = saveY;
+		if( draw )
+		{
+			UI_FillRect( x, y0, w, boxH, 0x16000000 );
+			Bevel( x, y0, w, boxH, false );
+			Text( hf, x + pad, y0 + pad, w - pad * 2, TallOf( hf ), sec->title, BrightControl );
+		}
+		y += pad + TallOf( hf ) + S( 6 );
+		for( int k = i; k <= last; k++ ) { int h = para( k, x + pad, w - pad * 2, false ); if( h ) y += h + S( 6 ); }
+		y = y0 + boxH + gap;
+		i = last + 1;
+	}
+	return y - top - gap;
 }
 
 // ---------------------------------------------------------------------
@@ -2268,6 +2394,24 @@ void CSteamMessageBox::_Init()
 
 void CSteamMessageBox::_VidInit()
 {
+	if( message.numSections )
+	{
+		// as tall as the text needs (it differs by language), at most the screen's height
+		VidInitFonts();
+		int unit = Q_max( 1, S( 1000 ));
+		int w, need;
+		// text too tall for the screen in this language: make the box wider instead of letting the
+		// text run under the buttons
+		for( ;; )
+		{
+			w = m_iW - 40;
+			need = (int)((long long)message.Layout( 0, 0, S( w ), false ) * 1000 / unit ) + 8;
+			if( 40 + need + 52 <= 740 || m_iW >= 980 ) break;
+			m_iW = Q_min( 980, m_iW + 60 );
+		}
+		m_iH = Q_min( 40 + need + 52, 740 );
+		message.SetRect( 20, 40, w, m_iH - 92 );
+	}
 	BaseClass::_VidInit();
 	int bw = Q_max( 72, TextWide( Font(), ok.szName ) / Q_max( 1.0f, uiStatic.scaleY ) + 24 );
 	int cw = Q_max( 72, TextWide( Font(), cancel.szName ) / Q_max( 1.0f, uiStatic.scaleY ) + 24 );

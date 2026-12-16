@@ -24,7 +24,10 @@ static const int PAGE_Y = 58;
 // the Multiplayer and Extras tabs' window: wider for a third column (Multiplayer: the weapon in your
 // hands; Extras: the picture, kill messages and radar), taller for the crosshair's shape / Extras's groups
 static const int CUSTOM_EXTRA_W = 226;
-static const int CUSTOM_EXTRA_H = 180;
+static const int CUSTOM_EXTRA_H = 132; // Extras: its two columns of boxes
+static const int MULTI_EXTRA_H = 84;   // Multiplayer
+static const int EXTRAS_MORE_W = 30;   // Extras: a little wider again (its right column)
+#define MAC_PORT_VERSION "1.4"         // shown in About (the GitHub release)
 static const int CUSTOM_TAB = 7;
 static const int MULTI_TAB = 0;
 static const int VIDEO_TAB = 4;
@@ -701,7 +704,7 @@ static const struct { const char *cvar, *text; } s_Tips[] =
 	{ "ui_buy_model", "The buy menu shows each weapon in 3D. Drag it with the mouse to turn it." },
 	{ "cl_perf", "A small panel under the radar with FPS, the slowest frame, ping and packet loss." },
 	{ "ui_steam_login", "Servers see your real Steam ID. Steam must be running. At your own risk: see the warning." },
-	{ "ui_serverlist_src", "Where the Internet tab's server list comes from. See \"How it works\"." },
+	{ "ui_serverlist_src", "Where the Internet tab's server list comes from. The ? button explains each choice." },
 	{ "hud_deathnotice_max", "How many kill messages show at once." },
 	{ "hud_deathnotice_own", "Your own kills and deaths get a dark bar so you spot them." },
 	{ "hud_deathnotice_info", "Shows who helped with a kill, when the server sends it." },
@@ -710,8 +713,8 @@ static const struct { const char *cvar, *text; } s_Tips[] =
 	{ "cl_radar_names", "Teammates' names next to their dots." },
 	{ "cl_radar_health", "A small health bar under each teammate's dot, when the server sends it." },
 	{ "cl_radar_deaths", "An X where a teammate died." },
-	{ "cl_discord", "Discord shows your map, server and its address, so friends can join you. Needs an App ID (see How?)." },
-	{ "discord_appid", "The Application ID of your Discord application. See How?" },
+	{ "cl_discord", "Discord shows your map, server and its address, so friends can join you. Needs an App ID (the ? button says how)." },
+	{ "discord_appid", "The Application ID of your Discord application. The ? button says how to get one." },
 	{ "fs_mount_addon", "Loads custom content from the cstrike_addon folder." },
 	{ "fs_mount_hd", "The HD models (cstrike_hd) or the original ones." },
 };
@@ -733,6 +736,64 @@ static const char *TipFor( const char *cvar )
 			return t.text;
 	return NULL;
 }
+
+// About: this Mac version, where it lives and who made the parts it is built on
+class CSteamAbout : public CSteamMessageBox
+{
+public:
+	typedef CSteamMessageBox BaseClass;
+	CSteamAbout() { SetDialogSize( 520, 420 ); }
+protected:
+	void _Init() override
+	{
+		szTitle = "About this game";
+		SetMessage( "" );
+		SetButtons( L( "GameUI_Close" )[0] != 'G' ? L( "GameUI_Close" ) : "Close", NULL );
+		BaseClass::_Init();
+		auto add = [this]( CMenuBaseItem &it, int x, int y, int w, int h ) { it.SetRect( x, y, w, h ); AddItem( it ); };
+		add( card1, 16, 40, 488, 156 );
+		add( card2, 16, 206, 488, 152 );
+		art.SetPicture( "resource/mac.png" );
+		add( art, 28, 52, 132, 132 );
+		name.szName = "Counter-Strike for macOS";
+		name.color = SteamUI::BrightControl;
+		add( name, 176, 56, 316, 24 );
+		snprintf( m_szVer, sizeof( m_szVer ), "%s " MAC_PORT_VERSION, T( "Client version" ));
+		ver.szName = m_szVer;
+		add( ver, 176, 84, 316, 22 );
+		by.szName = "Made for the Mac by v4lstspolicija";
+		by.color = SteamUI::DimText;
+		add( by, 176, 108, 316, 22 );
+		git.szName = "GitHub page";
+		SET_EVENT( git.onReleased, EngFuncs::ShellExecute( "https://github.com/v4lstspolicija/cs16-mac", NULL, false ));
+		add( git, 176, 150, 140, 26 );
+		thanks.szName = "Thanks to";
+		thanks.color = SteamUI::BrightControl;
+		add( thanks, 28, 212, 464, 22 );
+		static const char *who[] =
+		{
+			"Valve: Counter-Strike 1.6 and the GoldSrc engine",
+			"Xash3D FWGS: the open-source engine this game runs on",
+			"cs16-client: the open-source game code for Xash3D",
+			"ReHLDS project (ReGameDLL_CS)",
+			"Everyone who tested the game and reported bugs",
+		};
+		for( int i = 0; i < 5; i++ )
+		{
+			credit[i].szName = who[i];
+			add( credit[i], 34, 240 + i * 22, 458, 22 );
+		}
+		url.szName = "github.com/v4lstspolicija/cs16-mac";
+		url.color = SteamUI::DimText;
+		url.bSmall = true;
+		add( url, 18, 383, 300, 20 );
+	}
+	CSteamCard card1, card2;
+	CMenuBitmap art;
+	CSteamLabel name, ver, by, thanks, credit[5], url;
+	CSteamButton git;
+	char m_szVer[96];
+};
 
 class CSteamOptions : public CSteamFrame
 {
@@ -808,6 +869,13 @@ private:
 	void LockPressed();
 	void UpdateLockStatus();
 	CSteamButton btnOK, btnCancel, btnApply;
+	// boxes behind the groups of settings (added first: drawn under them)
+	CSteamCard cName, cSpray, cAdmin, cCross, cWeapon, cDisplay, cBright, cWorld, cVoice, cMic,
+		cHud, cPlay, cFeed, cRadar, cServers, cAudio, cMouse, cSens, cLock, cContent;
+	CSteamLabel lDisplayHead, lBrightHead, lVoiceHead, lMicHead;
+	CSteamButton btnAbout;
+	CSteamAbout aboutBox;
+	void PlaceBottom( int w, int h );
 
 	// multiplayer
 	CSteamLabel lName, lSpray, lSprayNote, lCrosshair;
@@ -886,7 +954,6 @@ private:
 	CSteamLabel lListUrl;
 	CSteamLabel lListSrc;
 	CSteamLabel lServers;
-	CMenuBitmap macArt;   // resource/mac.png: the picture of this Mac version (Extras page)
 	void FitToTab();      // the Extras page is bigger (room for the picture): the window follows the tab
 	CSteamButton btnKeyLink, btnListInfo;
 	CSteamMessageBox listInfoBox, discordInfoBox, steamWarnBox;
@@ -958,9 +1025,24 @@ void CSteamOptions::_Init()
 	}
 	SET_EVENT_MULTI( tabs.onChanged, { CSteamOptions::s_pThis->FitToTab(); });
 
+	// the boxes first, so the settings draw on top of them
+	struct { CSteamPage &pg; CSteamCard &c; int x, y, w, h; } cards[] =
+	{
+		{ pMulti, cName, 8, 8, 228, 66 }, { pMulti, cSpray, 8, 82, 228, 222 }, { pMulti, cAdmin, 8, 350, 228, 66 },
+		{ pMulti, cCross, 244, 8, 228, 408 }, { pMulti, cWeapon, 480, 8, 250, 408 },
+		{ pVideo, cDisplay, 8, 8, 400, 324 }, { pVideo, cBright, 416, 8, 314, 100 }, { pVideo, cWorld, 416, 116, 314, 216 },
+		{ pVoice, cVoice, 8, 8, 496, 226 }, { pVoice, cMic, 8, 242, 496, 92 },
+		{ pAdv, cHud, 8, 8, 354, 256 }, { pAdv, cPlay, 8, 272, 354, 192 },
+		{ pAdv, cFeed, 370, 8, 390, 110 }, { pAdv, cRadar, 370, 126, 390, 118 }, { pAdv, cServers, 370, 252, 390, 212 },
+		{ pAudio, cAudio, 24, 6, 464, 258 },
+		{ pMouse, cMouse, 16, 20, 488, 142 }, { pMouse, cSens, 16, 190, 488, 76 },
+		{ pLock, cLock, 24, 6, 464, 130 }, { pLock, cContent, 24, 140, 464, 108 },
+	};
+	for( auto &c : cards ) Place( c.pg, c.c, c.x, c.y, c.w, c.h );
+
 	// ---- Lock (OptionsSubAdvanced.res)
 	LabelAt( pLock, lLockHead, Loc( "#GameUI_ContentLock", "Content lock" ), 40, 12, 300, 22 );
-	lLockHead.color = BrightText;
+	lLockHead.color = BrightControl;
 	LabelAt( pLock, lLockText, "Hides blood and gore (for younger players). Set a password: the lock can only be turned off with it.", 40, 34, 440, 36, true );
 	LabelAt( pLock, lLockPw, "Password:", 40, 76, 76, 24 );
 	lockPw.bHideInput = true;
@@ -973,7 +1055,7 @@ void CSteamOptions::_Init()
 	lLockStatus.bSmall = true;
 	lLockStatus.color = DimText;
 	LabelAt( pLock, lContentHead, "Game content", 40, 146, 300, 22 );
-	lContentHead.color = BrightText;
+	lContentHead.color = BrightControl;
 	addonsFolder.szName = Loc( "#GameUI_AddonsFolder", "Allow custom addon content" );
 	addonsFolder.LinkCvar( "fs_mount_addon" ); // the cstrike_addon folder
 	Track( addonsFolder );
@@ -983,20 +1065,21 @@ void CSteamOptions::_Init()
 	originalModels.LinkCvar( "fs_mount_hd" ); // off: the HD models (cstrike_hd)
 	Track( originalModels );
 	Place( pLock, originalModels, 40, 192, 400, 24 );
-	LabelAt( pLock, lContentNote, Loc( "#GameUI_ContentRestart", "Note: changing some content options will cause the game to exit and restart." ), 40, 250, 440, 36, true );
+	LabelAt( pLock, lContentNote, Loc( "#GameUI_ContentRestart", "Note: changing some content options will cause the game to exit and restart." ), 40, 256, 440, 36, true );
 	lContentNote.bSmall = true;
 	lContentNote.color = DimText;
 	UpdateLockStatus();
 
 	// ---- Multiplayer (cstrike/resource/OptionsSubMultiplayer.res)
-	LabelAt( pMulti, lName, L( "GameUI_PlayerName" ), 40, 28, 150, 24 );
+	LabelAt( pMulti, lName, L( "GameUI_PlayerName" ), 20, 13, 204, 22 );
+	lName.color = BrightControl;
 	name.LinkCvar( "name" );
 	name.iMaxLength = 32;
 	Track( name );
-	Place( pMulti, name, 40, 52, 196, 24 );
+	Place( pMulti, name, 20, 40, 204, 24 );
 
 	// language: each name in its own language, so it can be found whatever the game is in now
-	LabelAt( pMulti, lLanguage, "Language", 281, 28, 181, 24 );
+	LabelAt( pAdv, lLanguage, "Language", 20, 36, 126, 24 );
 	language.AddItem( "English", "english" );
 	language.AddItem( "Français", "french" );
 	language.AddItem( "Español", "spanish" );
@@ -1010,12 +1093,13 @@ void CSteamOptions::_Init()
 	language.AddItem( "繁體中文", "tchinese" );
 	language.LinkCvar( "ui_language" );
 	Track( language );
-	Place( pMulti, language, 281, 52, 181, 24 );
+	Place( pAdv, language, 150, 36, 200, 24 );
 
-	LabelAt( pMulti, lSpray, L( "GameUI_SpraypaintImage" ), 40, 94, 200, 24 );
-	Place( pMulti, logoImage, 40, 120, 64, 64 );
-	Place( pMulti, sprayList, 112, 120, 124, 24 );
-	Place( pMulti, sprayColor, 112, 150, 96, 24 );
+	LabelAt( pMulti, lSpray, L( "GameUI_SpraypaintImage" ), 20, 87, 204, 22 );
+	lSpray.color = BrightControl;
+	Place( pMulti, logoImage, 20, 114, 64, 64 );
+	Place( pMulti, sprayList, 92, 114, 132, 24 );
+	Place( pMulti, sprayColor, 92, 144, 104, 24 );
 	btnSprayColor.szName = "...";
 	SET_EVENT_MULTI( btnSprayColor.onReleased,
 	{
@@ -1028,7 +1112,7 @@ void CSteamOptions::_Init()
 			CSteamOptions::s_pThis->UpdateLogoPreview();
 		});
 	});
-	Place( pMulti, btnSprayColor, 212, 150, 24, 24 );
+	Place( pMulti, btnSprayColor, 200, 144, 24, 24 );
 	// any picture or an old tempdecal.wad as a spray (saved in logos/, shown in the list)
 	btnImportSpray.szName = "Import image...";
 	SET_EVENT_MULTI( btnImportSpray.onReleased,
@@ -1045,7 +1129,7 @@ void CSteamOptions::_Init()
 		CSteamOptions::s_pThis->FillSprays( name );
 		CSteamOptions::s_pThis->UpdateLogoPreview();
 	});
-	Place( pMulti, btnImportSpray, 112, 180, 124, 24 );
+	Place( pMulti, btnImportSpray, 92, 174, 132, 24 );
 	for( size_t i = 0; i < V_ARRAYSIZE( s_LogoColors ); i++ )
 	{
 		char val[32];
@@ -1054,13 +1138,14 @@ void CSteamOptions::_Init()
 	}
 	sprayList.onChanged = VoidCb( &CSteamOptions::UpdateLogoPreview );
 	sprayColor.onChanged = VoidCb( &CSteamOptions::UpdateLogoPreview );
-	LabelAt( pMulti, lSprayNote, L( "GameUI_SpraypaintServerNote" ), 40, 212, 230, 44, true );
+	LabelAt( pMulti, lSprayNote, L( "GameUI_SpraypaintServerNote" ), 20, 212, 204, 84, true );
 	lSprayNote.bSmall = true;
 	lSprayNote.color = DimText;
 
-	LabelAt( pMulti, lCrosshair, L( "GameUI_CrosshairDescription" ), 281, 94, 181, 24 );
-	Place( pMulti, crossImage, 281, 120, 64, 64 );
-	Place( pMulti, crossSize, 354, 120, 108, 24 );
+	LabelAt( pMulti, lCrosshair, L( "GameUI_CrosshairDescription" ), 256, 13, 204, 22 );
+	lCrosshair.color = BrightControl;
+	Place( pMulti, crossImage, 256, 40, 64, 64 );
+	Place( pMulti, crossSize, 328, 40, 132, 24 );
 	crossSize.AddItem( Loc( "#Cstrike_Auto", "Auto-size" ), "auto" );
 	crossSize.AddItem( Loc( "#Cstrike_Small", "Small" ), "small" );
 	crossSize.AddItem( Loc( "#Cstrike_Medium", "Medium" ), "medium" );
@@ -1068,7 +1153,7 @@ void CSteamOptions::_Init()
 	crossSize.LinkCvar( "cl_crosshair_size" );
 	crossSize.onChanged = VoidCb( &CSteamOptions::UpdateCrosshairPreview );
 	Track( crossSize );
-	Place( pMulti, crossColor, 354, 150, 80, 24 );
+	Place( pMulti, crossColor, 328, 70, 104, 24 );
 	btnCrossColor.szName = "...";
 	SET_EVENT_MULTI( btnCrossColor.onReleased,
 	{
@@ -1081,7 +1166,7 @@ void CSteamOptions::_Init()
 			CSteamOptions::s_pThis->UpdateCrosshairPreview();
 		});
 	});
-	Place( pMulti, btnCrossColor, 438, 150, 24, 24 );
+	Place( pMulti, btnCrossColor, 436, 70, 24, 24 );
 	for( size_t i = 0; i < V_ARRAYSIZE( s_CrosshairColors ); i++ )
 		crossColor.AddItem( Loc( s_CrosshairColors[i].name, s_CrosshairColors[i].fallback ), s_CrosshairColors[i].value );
 	crossColor.LinkCvar( "cl_crosshair_color" );
@@ -1091,25 +1176,26 @@ void CSteamOptions::_Init()
 	crossTrans.LinkCvar( "cl_crosshair_translucent" );
 	crossTrans.onChanged = VoidCb( &CSteamOptions::UpdateCrosshairPreview );
 	Track( crossTrans );
-	Place( pMulti, crossTrans, 281, 188, 181, 24 );
+	Place( pMulti, crossTrans, 256, 114, 204, 24 );
 
 	btnAdvanced.szName = L( "GameUI_AdvancedEllipsis" );
 	btnAdvanced.onReleased = UI_SteamMPAdvanced_Menu;
-	Place( pMulti, btnAdvanced, 40, 268, 120, 24 );
+	Place( pMulti, btnAdvanced, 8, 314, 228, 26 );
 	// CS 1.6's high quality models are the HD pack (cstrike_hd); cl_himodels did nothing for CS models.
 	// The same setting as "Enable original models" on the Lock page, the other way round
 	hiModels.szName = Loc( "#GameUI_HDModels", "Enable HD models" ); // Steam CS 1.6 (cstrike_hd)
 	hiModels.LinkCvar( "fs_mount_hd" );
 	Track( hiModels );
-	Place( pMulti, hiModels, 40, 300, 236, 24 );
+	Place( pVideo, hiModels, 20, 260, 376, 22 );
 	// the password admin / VIP plugins read from your info (AMX Mod X: setinfo _pw), kept in your
 	// config; only servers you join see it
-	LabelAt( pMulti, lAdminPw, "Admin / VIP password", 40, 340, 200, 24 );
+	LabelAt( pMulti, lAdminPw, "Admin / VIP password", 20, 355, 204, 22 );
+	lAdminPw.color = BrightControl;
 	adminPw.bHideInput = true;
 	adminPw.iMaxLength = 32;
 	adminPw.LinkCvar( "_pw" );
 	Track( adminPw );
-	Place( pMulti, adminPw, 40, 364, 200, 24 );
+	Place( pMulti, adminPw, 20, 382, 204, 24 );
 
 	// ---- Keyboard (OptionsSubKeyboard.res)
 	keyList.SetModel( &keysModel );
@@ -1232,7 +1318,7 @@ void CSteamOptions::_Init()
 	// the Mac's own mouse settings, and which of them still count in the game
 	LabelAt( pMouse, lMacMouse, "Mac tip: with Raw input on, the Mac's pointer speed and acceleration don't change your aim: "
 		"set it here only. For the same feel in the menus too, turn off acceleration: System Settings > Mouse > "
-		"Advanced > Pointer acceleration (trackpad: System Settings > Trackpad > Tracking speed).", 34, 268, 440, 60, true );
+		"Advanced > Pointer acceleration (trackpad: System Settings > Trackpad > Tracking speed).", 34, 274, 440, 60, true );
 	lMacMouse.bSmall = true;
 	lMacMouse.color = DimText;
 
@@ -1259,12 +1345,14 @@ void CSteamOptions::_Init()
 	muteRadio.LinkCvar( "cl_radio_mute" ); // silences the radio voice lines (z/x/c menus)
 	Track( muteRadio );
 	Place( pAudio, muteRadio, 240, 226, 230, 24 );
-	LabelAt( pAudio, lMiles, L( "GameUI_Miles_Audio" ), 6, 270, 480, 72, true );
+	LabelAt( pAudio, lMiles, L( "GameUI_Miles_Audio" ), 24, 272, 464, 66, true );
 	lMiles.bSmall = true;
 	lMiles.color = DimText;
 
 	// ---- Video (OptionsSubVideo.res)
-	LabelAt( pVideo, lRenderer, L( "GameUI_Renderer" ), 40, 16, 90, 24 );
+	LabelAt( pVideo, lDisplayHead, "Display and graphics", 20, 13, 376, 22 );
+	lDisplayHead.color = BrightControl;
+	LabelAt( pVideo, lRenderer, L( "GameUI_Renderer" ), 20, 38, 122, 24 );
 	for( int i = 0; ; i++ )
 	{
 		char shortName[64], readable[128];
@@ -1276,70 +1364,73 @@ void CSteamOptions::_Init()
 		else if( !stricmp( shortName, "gles3compat" )) Q_strncpy( readable, "Metal (ANGLE, testing)", sizeof( readable ));
 		renderer.AddItem( readable, shortName );
 	}
-	Place( pVideo, renderer, 140, 16, 180, 24 );
-	LabelAt( pVideo, lRes, L( "GameUI_Resolution" ), 40, 50, 90, 24 );
-	Place( pVideo, resolution, 140, 50, 180, 24 );
+	Place( pVideo, renderer, 146, 38, 250, 24 );
+	LabelAt( pVideo, lRes, L( "GameUI_Resolution" ), 20, 66, 122, 24 );
+	Place( pVideo, resolution, 146, 66, 250, 24 );
 	// multisample anti-aliasing (engine gl_msaa_samples, used from the next start)
-	LabelAt( pVideo, lMsaa, "Smoothing", 330, 50, 70, 24 );
+	LabelAt( pVideo, lMsaa, "Smoothing", 20, 122, 122, 24 );
 	msaa.AddItem( "Off", "0" );
 	msaa.AddItem( "2x", "2" );
 	msaa.AddItem( "4x", "4" );
 	msaa.AddItem( "8x", "8" );
 	msaa.LinkCvar( "gl_msaa_samples" );
 	Track( msaa );
-	Place( pVideo, msaa, 400, 50, 100, 24 );
+	Place( pVideo, msaa, 146, 122, 250, 24 );
 	// like Steam's: "Display mode" Normal / Widescreen picks which shape of resolutions the list above shows
 	// (Widescreen: every wider one, Mac screens included: a MacBook's 1470x956 is neither 16:9 nor 16:10)
-	LabelAt( pVideo, lDisplay, L( "GameUI_DisplayMode" ), 40, 84, 90, 24 );
+	LabelAt( pVideo, lDisplay, L( "GameUI_DisplayMode" ), 20, 94, 122, 24 );
 	// "Normal" = the old square-ish 4:3 screens (1024x768); the Steam game's wide ones are 16:9 and 16:10
 	// (Mac screens, 1.54 to 1.6, go with 16:10)
 	aspect.AddItem( "Normal (4:3)", "4:3" );
 	aspect.AddItem( "Widescreen (16:9)", "16:9" );
 	aspect.AddItem( "Widescreen (16:10)", "16:10" );
 	aspect.onChanged = VoidCb( &CSteamOptions::FillResolutions );
-	Place( pVideo, aspect, 140, 84, 180, 24 );
+	Place( pVideo, aspect, 146, 94, 250, 24 );
 	windowed.szName = L( "GameUI_Windowed" );
 	windowed.bInvert = true;
 	windowed.LinkCvar( "fullscreen" );
-	Place( pVideo, windowed, 140, 116, 200, 24 );
+	Place( pVideo, windowed, 20, 150, 376, 22 );
 	wideFov.szName = L( "GameUI_WidescreenFOV" );
 	wideFov.LinkCvar( "r_adjust_fov" ); // engine: the view widened to the screen's shape (off: 4:3 cut)
 	Track( wideFov );
-	Place( pVideo, wideFov, 140, 140, 280, 24 );
+	Place( pVideo, wideFov, 20, 172, 376, 22 );
 	vsync.szName = L( "GameUI_VSync" )[0] != 'G' ? L( "GameUI_VSync" ) : "Wait for vertical sync";
 	vsync.LinkCvar( "gl_vsync" );
 	Track( vsync );
-	Place( pVideo, vsync, 140, 164, 280, 24 );
+	Place( pVideo, vsync, 20, 194, 376, 22 );
 	filtering.szName = L( "GameUI_TextureFiltering" );
 	filtering.bInvert = true;
 	filtering.LinkCvar( "gl_texture_nearest" );
 	Track( filtering );
-	Place( pVideo, filtering, 140, 188, 280, 24 );
+	Place( pVideo, filtering, 20, 216, 376, 22 );
 	// where Windows' "Shaders" box was (the newer Steam renderer, nothing like it here): the scene
 	// drawn at 1.5x and scaled down + 16x anisotropic filtering (engine r_high_quality), off by default
 	shaders.szName = "High quality picture (uses more GPU)";
 	shaders.LinkCvar( "r_high_quality" );
 	Track( shaders );
-	Place( pVideo, shaders, 140, 212, 300, 24 );
-	LabelAt( pVideo, lBright, L( "GameUI_Brightness" ), 40, 242, 90, 24 );
+	Place( pVideo, shaders, 20, 238, 376, 22 );
+	LabelAt( pVideo, lBrightHead, "Brightness and gamma", 428, 13, 290, 22 );
+	lBrightHead.color = BrightControl;
+	LabelAt( pVideo, lBright, L( "GameUI_Brightness" ), 428, 40, 80, 24 );
 	brightness.Setup( 0.0f, 3.0f, 13 );
 	brightness.LinkCvar( "brightness" );
 	Track( brightness );
-	Place( pVideo, brightness, 140, 242, 300, 36 );
-	LabelAt( pVideo, lGamma, L( "GameUI_Gamma" ), 40, 283, 90, 24 );
+	Place( pVideo, brightness, 510, 36, 208, 32 );
+	LabelAt( pVideo, lGamma, L( "GameUI_Gamma" ), 428, 72, 80, 24 );
 	gamma.Setup( 1.8f, 3.0f, 13 );
 	gamma.LinkCvar( "gamma" );
 	Track( gamma );
-	Place( pVideo, gamma, 140, 283, 300, 36 );
+	Place( pVideo, gamma, 510, 68, 208, 32 );
 	// ---- the game world (client cvars that had no place in the menus)
 	{
-		const int gx = 520;
-		LabelAt( pVideo, lWorld, "In the game", gx, 16, 220, 24 );
+		const int gx = 428;
+		LabelAt( pVideo, lWorld, "In the game", gx, 121, 290, 22 );
+		lWorld.color = BrightControl;
 		weather.szName = "Weather (rain, snow)";
 		weather.LinkCvar( "cl_weather" );
 		Track( weather );
-		Place( pVideo, weather, gx, 44, 220, 24 );
-		LabelAt( pVideo, lCorpses, "Bodies stay", gx, 74, 90, 24 );
+		Place( pVideo, weather, gx, 148, 290, 24 );
+		LabelAt( pVideo, lCorpses, "Bodies stay", gx, 178, 104, 24 );
 		lCorpses.bSmall = true;
 		corpses.AddItem( "10 min (original)", "600" );
 		corpses.AddItem( "1 minute", "60" );
@@ -1347,12 +1438,12 @@ void CSteamOptions::_Init()
 		corpses.AddItem( "A few seconds", "0" );
 		corpses.LinkCvar( "cl_corpsestay" );
 		Track( corpses );
-		Place( pVideo, corpses, gx + 90, 74, 130, 24 );
+		Place( pVideo, corpses, gx + 106, 178, 184, 24 );
 		minModels.szName = "Everyone looks the same:";
 		minModels.LinkCvar( "cl_minmodels" );
 		Track( minModels );
-		Place( pVideo, minModels, gx, 108, 220, 24 );
-		LabelAt( pVideo, lMinT, "Terrorists", gx + 10, 136, 80, 24 );
+		Place( pVideo, minModels, gx, 212, 290, 24 );
+		LabelAt( pVideo, lMinT, "Terrorists", gx + 10, 240, 90, 24 );
 		lMinT.bSmall = true;
 		minT.AddItem( "Elite Crew", "1" );
 		minT.AddItem( "Guerilla", "5" );
@@ -1361,8 +1452,8 @@ void CSteamOptions::_Init()
 		minT.AddItem( "Militia (CZ)", "11" );
 		minT.LinkCvar( "cl_min_t" );
 		Track( minT );
-		Place( pVideo, minT, gx + 90, 136, 130, 24 );
-		LabelAt( pVideo, lMinCT, "Counter-T.", gx + 10, 166, 80, 24 );
+		Place( pVideo, minT, gx + 100, 240, 190, 24 );
+		LabelAt( pVideo, lMinCT, "Counter-T.", gx + 10, 270, 90, 24 );
 		lMinCT.bSmall = true;
 		minCT.AddItem( "GIGN", "2" );
 		minCT.AddItem( "GSG-9", "4" );
@@ -1371,10 +1462,10 @@ void CSteamOptions::_Init()
 		minCT.AddItem( "Spetsnaz (CZ)", "10" );
 		minCT.LinkCvar( "cl_min_ct" );
 		Track( minCT );
-		Place( pVideo, minCT, gx + 90, 166, 130, 24 );
+		Place( pVideo, minCT, gx + 100, 270, 190, 24 );
 
 	}
-	LabelAt( pVideo, lVidNote, L( "GameUI_VideoRestart" ), 40, 315, 450, 48, true );
+	LabelAt( pVideo, lVidNote, L( "GameUI_VideoRestart" ), 20, 288, 376, 40, true );
 	lVidNote.bSmall = true;
 	lVidNote.color = DimText;
 
@@ -1382,19 +1473,21 @@ void CSteamOptions::_Init()
 	voiceEnable.szName = L( "GameUI_EnableVoice" );
 	voiceEnable.LinkCvar( "voice_enable" );
 	Track( voiceEnable );
-	Place( pVoice, voiceEnable, 33, 32, 300, 28 );
+	LabelAt( pVoice, lVoiceHead, "Voice and volume", 20, 13, 470, 22 );
+	lVoiceHead.color = BrightControl;
+	Place( pVoice, voiceEnable, 20, 38, 470, 24 );
 	micBoost.szName = L( "GameUI_BoostMicrophone" );
 	micBoost.LinkCvar( "voice_boost" ); // engine: microphone x2, in the test and in games
 	Track( micBoost );
-	Place( pVoice, micBoost, 33, 66, 250, 28 );
-	LabelAt( pVoice, lTransmit, L( "GameUI_VoiceTransmitVolume" ), 42, 102, 220, 24 );
+	Place( pVoice, micBoost, 20, 62, 470, 24 );
+	LabelAt( pVoice, lTransmit, L( "GameUI_VoiceTransmitVolume" ), 20, 116, 300, 24 );
 	voiceTransmit.LinkCvar( "voice_transmit_scale" );
 	Track( voiceTransmit );
-	Place( pVoice, voiceTransmit, 40, 122, 420, 36 );
-	LabelAt( pVoice, lReceive, L( "GameUI_VoiceReceiveVolume" ), 40, 160, 220, 24 );
+	Place( pVoice, voiceTransmit, 20, 134, 470, 34 );
+	LabelAt( pVoice, lReceive, L( "GameUI_VoiceReceiveVolume" ), 20, 170, 300, 24 );
 	voiceReceive.LinkCvar( "voice_scale" );
 	Track( voiceReceive );
-	Place( pVoice, voiceReceive, 40, 180, 420, 36 );
+	Place( pVoice, voiceReceive, 20, 188, 470, 34 );
 	// Test microphone used to switch voice_loopback, which does nothing outside a server (the server
 	// sends your voice back): the engine's voice_test plays the microphone back here, menu included
 	btnTestMic.szName = L( "GameUI_TestMicrophone" );
@@ -1406,34 +1499,36 @@ void CSteamOptions::_Init()
 		b->szName = on ? L( "GameUI_StopTestMicrophone" ) : L( "GameUI_TestMicrophone" );
 	});
 	micMeter.pButton = &btnTestMic;
-	Place( pVoice, micMeter, 40, 226, 158, 32 );
-	Place( pVoice, btnTestMic, 40, 258, 160, 24 );
-	LabelAt( pVoice, lMilesVoice, L( "GameUI_Miles_Voice" ), 43, 296, 400, 48, true );
+	LabelAt( pVoice, lMicHead, "Microphone test", 20, 247, 470, 22 );
+	lMicHead.color = BrightControl;
+	Place( pVoice, micMeter, 20, 272, 158, 28 );
+	Place( pVoice, btnTestMic, 190, 274, 170, 24 );
+	LabelAt( pVoice, lMilesVoice, L( "GameUI_Miles_Voice" ), 20, 304, 470, 28, true );
 	lMilesVoice.bSmall = true;
 	lMilesVoice.color = DimText;
 	// engine voice_duck: the game's sounds at half while another player talks (s_mix.c)
 	voiceDuck.szName = "Turn the game down while someone talks";
 	voiceDuck.LinkCvar( "voice_duck" );
 	Track( voiceDuck );
-	Place( pVoice, voiceDuck, 33, 350, 400, 28 );
+	Place( pVoice, voiceDuck, 20, 86, 470, 24 );
 
 	// ---- Extras: settings of this Mac build (was Steam's "Lock" content-lock tab)
-	LabelAt( pAdv, lHudSection, "HUD and menus", 30, 8, 300, 22 );
-	lHudSection.color = BrightText;
-	LabelAt( pAdv, lHudScale, "HUD size", 40, 32, 130, 24 );
+	LabelAt( pAdv, lHudSection, "Language and HUD", 20, 13, 330, 22 );
+	lHudSection.color = BrightControl;
+	LabelAt( pAdv, lHudScale, "HUD size", 20, 66, 126, 24 );
 	hudScale.AddItem( "Like Windows (auto)", "0" );
 	hudScale.AddItem( "Medium", "1.5" );
 	hudScale.AddItem( "Small (screen pixels)", "1" );
 	hudScale.LinkCvar( "hud_scale" );
 	Track( hudScale );
-	Place( pAdv, hudScale, 180, 32, 200, 24 );
+	Place( pAdv, hudScale, 150, 66, 200, 24 );
 
 	// HUD color (health, armor, money, timer...) with a preview from the HUD's own sprites
-	LabelAt( pAdv, lHudColor, "HUD color", 40, 62, 130, 24 );
+	LabelAt( pAdv, lHudColor, "HUD color", 20, 96, 126, 24 );
 	hudColor.LinkCvar( "hud_color" );
 	hudColor.onChanged = VoidCb( &CSteamOptions::UpdateHudPreview );
 	Track( hudColor );
-	Place( pAdv, hudColor, 180, 62, 172, 24 );
+	Place( pAdv, hudColor, 150, 96, 172, 24 );
 	btnHudColor.szName = "...";
 	SET_EVENT_MULTI( btnHudColor.onReleased,
 	{
@@ -1446,22 +1541,22 @@ void CSteamOptions::_Init()
 			CSteamOptions::s_pThis->UpdateHudPreview();
 		});
 	});
-	Place( pAdv, btnHudColor, 356, 62, 24, 24 );
-	Place( pAdv, hudPreview, 180, 90, 280, 36 );
+	Place( pAdv, btnHudColor, 326, 96, 24, 24 );
+	Place( pAdv, hudPreview, 20, 128, 330, 36 );
 
-	LabelAt( pAdv, lHudText, "HUD text size", 40, 134, 130, 24 );
+	LabelAt( pAdv, lHudText, "HUD text size", 20, 172, 126, 36, true );
 	hudText.Setup( 0.75f, 2.0f, 6 );
 	hudText.LinkCvar( "hud_ttf_size" );
 	Track( hudText );
-	Place( pAdv, hudText, 180, 130, 260, 36 );
-	LabelAt( pAdv, lDim, "Darken the game behind the menu", 40, 166, 140, 36, true );
+	Place( pAdv, hudText, 150, 172, 200, 34 );
+	LabelAt( pAdv, lDim, "Darken the game behind the menu", 20, 210, 126, 40, true );
 	menuDim.Setup( 0.0f, 1.0f, 6 );
 	menuDim.LinkCvar( "ui_ingame_dim" );
 	Track( menuDim );
-	Place( pAdv, menuDim, 180, 166, 260, 36 );
+	Place( pAdv, menuDim, 150, 212, 200, 34 );
 
-	LabelAt( pAdv, lOther, "While playing", 30, 210, 300, 22 );
-	lOther.color = BrightText;
+	LabelAt( pAdv, lOther, "While playing", 20, 277, 330, 22 );
+	lOther.color = BrightControl;
 	detailTex.szName = L( "GameUI_DetailTextures" );
 	detailTex.LinkCvar( "r_detailtextures" );
 	Track( detailTex );
@@ -1470,35 +1565,35 @@ void CSteamOptions::_Init()
 	devConsole.szName = Loc( "#GameUI_DeveloperConsoleCheck", "Enable developer console (~ / \xc2\xa7 key)" );
 	devConsole.LinkCvar( "ui_mac_console" );
 	Track( devConsole );
-	Place( pAdv, devConsole, 40, 232, 440, 24 );
+	Place( pAdv, devConsole, 20, 302, 330, 24 );
 	// the Mac's top row as F1-F12 while playing (engine mac_fkeys, platform/apple/mac_keys.m)
-	macFKeys.szName = "While playing, top row keys are F1-F12 (volume etc. need fn)";
+	macFKeys.szName = "Top row keys are F1-F12 (volume etc. need fn)";
 	macFKeys.LinkCvar( "mac_fkeys" );
 	Track( macFKeys );
-	Place( pAdv, macFKeys, 40, 254, 440, 24 );
+	Place( pAdv, macFKeys, 20, 326, 330, 24 );
 	chatColors.szName = "Chat in the console in its colors (team, green)";
 	chatColors.LinkCvar( "con_chatcolors" );
 	Track( chatColors );
-	Place( pAdv, chatColors, 40, 276, 440, 24 );
+	Place( pAdv, chatColors, 20, 350, 330, 24 );
 	buyModel.szName = "Buy menu: the weapons in 3D (drag to turn them)";
 	buyModel.LinkCvar( "ui_buy_model" );
 	Track( buyModel );
-	Place( pAdv, buyModel, 40, 298, 440, 24 );
+	Place( pAdv, buyModel, 20, 374, 330, 24 );
 	// was on the Video tab: a HUD extra, so here with the other game extras
 	perfPanel.szName = "FPS and ping (small, under the radar)";
 	perfPanel.LinkCvar( "cl_perf" );
 	Track( perfPanel );
-	Place( pAdv, perfPanel, 40, 320, 440, 24 );
+	Place( pAdv, perfPanel, 20, 398, 330, 24 );
 
 	// servers and Steam: the login, where the Internet list comes from, the own key
-	LabelAt( pAdv, lServers, "Servers and Steam", 30, 354, 300, 22 );
-	lServers.color = BrightText;
+	LabelAt( pAdv, lServers, "Servers and Steam", 382, 257, 366, 22 );
+	lServers.color = BrightControl;
 	// real Steam login on Steam-protected servers (engine cl_ticket_generator "steam"): the
 	// launcher's steam_broker gets the tickets from the running Steam client
-	steamLogin.szName = "Log in to servers with my Steam account (Steam must be running)";
+	steamLogin.szName = "Log in with my Steam account (Steam must run)";
 	steamLogin.LinkCvar( "ui_steam_login" );
 	Track( steamLogin );
-	Place( pAdv, steamLogin, 40, 376, 440, 24 );
+	Place( pAdv, steamLogin, 382, 376, 366, 24 );
 	steamLogin.onChanged = VoidCb( &CSteamOptions::SteamLoginChanged );
 	steamWarnBox.szTitle = "Steam login: at your own risk";
 	steamWarnBox.SetDialogSize( 500, 260 );
@@ -1514,7 +1609,7 @@ void CSteamOptions::_Init()
 	steamWarnBox.SetButtons( "Turn it on", L( "GameUI_Cancel" ));
 	steamWarnBox.onNegative = VoidCb( &CSteamOptions::SteamLoginCancel );
 	steamWarnBox.Link( this );
-	LabelAt( pAdv, lListSrc, "Server list from", 40, 406, 130, 24 );
+	LabelAt( pAdv, lListSrc, "Server list from", 382, 284, 134, 24 );
 	listSrc.AddItem( "Automatic (recommended)", "0" );
 	listSrc.AddItem( "Ready-made list (our server / GitHub)", "1" );
 	listSrc.AddItem( "Build my own (needs a key)", "2" );
@@ -1522,25 +1617,27 @@ void CSteamOptions::_Init()
 	listSrc.AddItem( "From a web address (below)", "4" );
 	listSrc.LinkCvar( "ui_serverlist_src" );
 	Track( listSrc );
-	Place( pAdv, listSrc, 180, 406, 300, 24 );
-	LabelAt( pAdv, lApiKey, "Steam Web API key", 40, 436, 130, 24 );
+	Place( pAdv, listSrc, 516, 284, 204, 24 );
+	LabelAt( pAdv, lApiKey, "Steam API key", 382, 314, 134, 24 );
 	apiKey.bHideInput = true;
 	apiKey.iMaxLength = 64;
-	Place( pAdv, apiKey, 180, 436, 112, 24 );
+	Place( pAdv, apiKey, 516, 314, 128, 24 );
 	// where to get one, and what the list is (simple words)
 	btnKeyLink.szName = "Get a key";
 	SET_EVENT( btnKeyLink.onReleased, EngFuncs::ShellExecute( "https://steamcommunity.com/dev/apikey", NULL, false ));
-	Place( pAdv, btnKeyLink, 298, 436, 84, 24 );
-	btnListInfo.szName = "How it works";
+	Place( pAdv, btnKeyLink, 648, 314, 100, 24 );
+	btnListInfo.szName = "?";
 	btnListInfo.onReleased = VoidCb( &CSteamOptions::ShowListInfo );
-	Place( pAdv, btnListInfo, 388, 436, 92, 24 );
+	Place( pAdv, btnListInfo, 724, 284, 24, 24 );
 	// a list of its own from a web address (like NextClient's HTTP master): one ip:port per line,
 	// or JSON [{"address":"1.2.3.4:27015"}, ...]; kept in serverlist_url.txt
-	LabelAt( pAdv, lListUrl, "List web address", 40, 466, 130, 24 );
+	LabelAt( pAdv, lListUrl, "List web address", 382, 344, 134, 24 );
 	listUrl.iMaxLength = 200;
-	Place( pAdv, listUrl, 180, 466, 300, 24 );
+	Place( pAdv, listUrl, 516, 344, 232, 24 );
 	listInfoBox.szTitle = "Server list";
-	listInfoBox.SetDialogSize( 540, 540 );
+	listInfoBox.SetDialogSize( 560, 540 );
+	static const SteamSection listParts[] = { { "The \"Server list from\" choices", 2, 6 }, { "Hidden servers and no internet", 7, 8 } };
+	listInfoBox.SetSections( listParts, 2 );
 	listInfoBox.SetMessage(
 		"The Internet tab lists real Counter-Strike 1.6 servers.\n\n"
 		"Steam's own list is full of fakes - servers that pretend to have players, or the same "
@@ -1567,9 +1664,10 @@ void CSteamOptions::_Init()
 	listInfoBox.SetButtons( L( "GameUI_OK" ), NULL );
 	listInfoBox.Link( this );
 
-	// the picture of this Mac version, right of the settings
-	macArt.SetPicture( "resource/mac.png" );
-	Place( pAdv, macArt, 512 - PAGE_X, 14, 208, 208 );
+	aboutBox.Link( this );
+	btnAbout.szName = "About";
+	SET_EVENT_MULTI( btnAbout.onReleased, { CSteamOptions::s_pThis->aboutBox.Show(); });
+	AddItem( btnAbout );
 
 	InitGamePage();
 
@@ -1581,9 +1679,7 @@ void CSteamOptions::_Init()
 	SET_EVENT_MULTI( btnOK.onReleased, { CSteamOptions::s_pThis->Apply(); EngFuncs::CvarSetValue( "voice_test", 0 ); CSteamOptions::s_pThis->Hide(); });
 	btnCancel.onReleased = VoidCb( &CSteamOptions::Cancel );
 	btnApply.onReleased = VoidCb( &CSteamOptions::Apply );
-	btnOK.SetRect( OPT_W - 3 * 80 - 4, OPT_H - 36, 72, 24 );
-	btnCancel.SetRect( OPT_W - 2 * 80 - 4, OPT_H - 36, 72, 24 );
-	btnApply.SetRect( OPT_W - 80 - 4, OPT_H - 36, 72, 24 );
+	PlaceBottom( OPT_W, OPT_H );
 	AddItem( btnOK );
 	AddItem( btnCancel );
 	AddItem( btnApply );
@@ -1597,8 +1693,9 @@ void CSteamOptions::_Init()
 void CSteamOptions::InitGamePage()
 {
 	// ---- Multiplayer, third column: the weapon in your hands
-	const int wx = 500;
-	LabelAt( pMulti, lWeapon, "Weapon in your hands", wx, 94, 230, 24 );
+	const int wx = 492;
+	LabelAt( pMulti, lWeapon, "Weapon in your hands", wx, 13, 226, 22 );
+	lWeapon.color = BrightControl;
 	struct { CSteamLabel &l; const char *text; CSteamSlider &s; const char *cvar; float mn, mx, snap; int ticks; } sl[] =
 	{
 		{ lVmFov, "Near / far", vmFov, "viewmodel_fov", 70, 110, 2, 5 },
@@ -1606,54 +1703,55 @@ void CSteamOptions::InitGamePage()
 		{ lVmY, "Back / fwd", vmY, "viewmodel_offset_y", -5, 5, 0.5f, 11 },
 		{ lVmZ, "Down / up", vmZ, "viewmodel_offset_z", -5, 5, 0.5f, 11 },
 	};
-	int y = 120;
+	int y = 40;
 	for( auto &e : sl )
 	{
-		LabelAt( pMulti, e.l, e.text, wx, y, 80, 24 );
+		LabelAt( pMulti, e.l, e.text, wx, y, 100, 24 );
 		e.l.bSmall = true;
 		e.s.Setup( e.mn, e.mx, e.ticks );
 		e.s.flSnap = e.snap;
 		e.s.LinkCvar( e.cvar );
 		Track( e.s );
-		Place( pMulti, e.s, wx + 80, y - 4, 150, 30 );
-		y += 32;
+		Place( pMulti, e.s, wx + 100, y - 4, 126, 30 );
+		y += 30;
 	}
-	LabelAt( pMulti, lBob, "Walking", wx, y, 80, 24 );
+	LabelAt( pMulti, lBob, "Walking", wx, y + 6, 70, 24 );
 	lBob.bSmall = true;
 	bobStyle.AddItem( "Swings (original)", "0" );
 	bobStyle.AddItem( "Side to side", "2" );
 	bobStyle.AddItem( "Steady", "1" );
 	bobStyle.LinkCvar( "cl_bobstyle" );
 	Track( bobStyle );
-	Place( pMulti, bobStyle, wx + 84, y, 146, 24 );
-	LabelAt( pMulti, lVmLag, "Turning", wx, y + 30, 80, 24 );
+	Place( pMulti, bobStyle, wx + 72, y + 6, 154, 24 );
+	LabelAt( pMulti, lVmLag, "Turning", wx, y + 36, 70, 24 );
 	lVmLag.bSmall = true;
 	vmLag.AddItem( "Stays (original)", "0" );
 	vmLag.AddItem( "Sways a little", "1" );
 	vmLag.AddItem( "Sways more", "2" );
 	vmLag.LinkCvar( "viewmodel_lag" );
 	Track( vmLag );
-	Place( pMulti, vmLag, wx + 84, y + 30, 146, 24 );
-	LabelAt( pMulti, lZoom, "Zoom", wx, y + 60, 80, 24 );
+	Place( pMulti, vmLag, wx + 72, y + 36, 154, 24 );
+	LabelAt( pMulti, lZoom, "Zoom", wx, y + 66, 70, 24 );
 	lZoom.bSmall = true;
 	zoomSmooth.AddItem( "At once (original)", "0" );
 	zoomSmooth.AddItem( "Smooth (AUG, SG 552)", "0.25" );
 	zoomSmooth.LinkCvar( "zoom_smooth" );
 	Track( zoomSmooth );
-	Place( pMulti, zoomSmooth, wx + 84, y + 60, 146, 24 );
+	Place( pMulti, zoomSmooth, wx + 72, y + 66, 154, 24 );
 	btnGameReset.szName = "As original";
 	btnGameReset.onReleased = VoidCb( &CSteamOptions::ResetGamePage );
-	Place( pMulti, btnGameReset, wx + 130, y + 94, 100, 24 );
+	Place( pMulti, btnGameReset, wx + 116, y + 98, 110, 24 );
 
 	// your crosshair, weapon, radar, kill message and HUD settings as one code (engine settings_code)
-	LabelAt( pMulti, lShare, "Share these settings", wx, y + 128, 230, 24 );
-	btnCodeCopy.szName = "Copy my code";
+	LabelAt( pMulti, lShare, "Share these settings", wx, y + 140, 226, 22 );
+	lShare.color = BrightControl;
+	btnCodeCopy.szName = "Copy code";
 	btnCodeCopy.onReleased = VoidCb( &CSteamOptions::CodeCopy );
-	Place( pMulti, btnCodeCopy, wx, y + 154, 112, 24 );
-	btnCodePaste.szName = "Paste a code";
+	Place( pMulti, btnCodeCopy, wx, y + 166, 110, 24 );
+	btnCodePaste.szName = "Paste code";
 	btnCodePaste.onReleased = VoidCb( &CSteamOptions::CodePaste );
-	Place( pMulti, btnCodePaste, wx + 118, y + 154, 112, 24 );
-	LabelAt( pMulti, lShareNote, "", wx, y + 180, 230, 40, true );
+	Place( pMulti, btnCodePaste, wx + 116, y + 166, 110, 24 );
+	LabelAt( pMulti, lShareNote, "", wx, y + 196, 226, 44, true );
 	lShareNote.bSmall = true;
 	lShareNote.color = DimText;
 
@@ -1662,33 +1760,33 @@ void CSteamOptions::InitGamePage()
 	xOn.LinkCvar( "xhair_enable" );
 	xOn.onChanged = VoidCb( &CSteamOptions::UpdateOwnCrosshair );
 	Track( xOn );
-	Place( pMulti, xOn, 281, 214, 181, 24 );
-	Place( pMulti, xPreview, 281, 120, 64, 64 ); // in the original's place while it is on
+	Place( pMulti, xOn, 256, 142, 204, 24 );
+	Place( pMulti, xPreview, 256, 40, 64, 64 ); // in the original's place while it is on
 	struct { CSteamLabel &l; const char *text; CSteamSlider &s; const char *cvar; float mn, mx; } xs[] =
 	{
 		{ lXSize, "Length", xSize, "xhair_size", 1, 12 },
 		{ lXGap, "Gap", xGap, "xhair_gap", -4, 8 },
 		{ lXThick, "Thickness", xThick, "xhair_thick", 0, 4 },
 	};
-	y = 240;
+	y = 172;
 	for( auto &e : xs )
 	{
-		LabelAt( pMulti, e.l, e.text, 291, y, 62, 24 );
+		LabelAt( pMulti, e.l, e.text, 266, y, 70, 24 );
 		e.l.bSmall = true;
 		e.s.Setup( e.mn, e.mx, (int)( e.mx - e.mn ) + 1 );
 		e.s.flSnap = 0.5f;
 		e.s.LinkCvar( e.cvar );
 		e.s.onChanged = VoidCb( &CSteamOptions::UpdateOwnCrosshair );
 		Track( e.s );
-		Place( pMulti, e.s, 352, y - 4, 112, 30 );
+		Place( pMulti, e.s, 336, y - 4, 124, 30 );
 		y += 30;
 	}
 	struct { CSteamCheck &c; const char *text, *cvar; int x, y; } ck[] =
 	{
-		{ xDot, "Dot", "xhair_dot", 291, 332 },
-		{ xT, "T shape", "xhair_t", 376, 332 },
-		{ xPad, "Outline", "xhair_pad", 291, 356 },
-		{ xDynamic, "Opens", "xhair_dynamic_scale", 376, 356 },
+		{ xDot, "Dot", "xhair_dot", 266, 266 },
+		{ xT, "T shape", "xhair_t", 362, 266 },
+		{ xPad, "Outline", "xhair_pad", 266, 290 },
+		{ xDynamic, "Opens", "xhair_dynamic_scale", 362, 290 },
 	};
 	for( auto &e : ck )
 	{
@@ -1696,80 +1794,82 @@ void CSteamOptions::InitGamePage()
 		e.c.LinkCvar( e.cvar );
 		e.c.onChanged = VoidCb( &CSteamOptions::UpdateOwnCrosshair );
 		Track( e.c );
-		Place( pMulti, e.c, e.x, e.y, 86, 24 );
+		Place( pMulti, e.c, e.x, e.y, 96, 24 );
 	}
 
 	// ---- Custom, right column under the picture: kill messages and the radar
-	const int cx = 512 - PAGE_X;
-	LabelAt( pAdv, lFeed, "Kill messages", cx - 10, 232, 230, 22 );
-	lFeed.color = BrightText;
-	LabelAt( pAdv, lFeedLines, "Lines at most", cx, 256, 100, 24 );
+	const int cx = 382;
+	LabelAt( pAdv, lFeed, "Kill messages", cx, 13, 366, 22 );
+	lFeed.color = BrightControl;
+	LabelAt( pAdv, lFeedLines, "Lines at most", cx, 38, 130, 24 );
 	feedLines.AddItem( "4 (original)", "4" );
 	feedLines.AddItem( "6", "6" );
 	feedLines.AddItem( "8", "8" );
 	feedLines.AddItem( "10", "10" );
 	feedLines.LinkCvar( "hud_deathnotice_max" );
 	Track( feedLines );
-	Place( pAdv, feedLines, cx + 100, 256, 120, 24 );
+	Place( pAdv, feedLines, cx + 134, 38, 130, 24 );
 	feedOwn.szName = "Dark bar on your own";
 	feedOwn.LinkCvar( "hud_deathnotice_own" );
 	Track( feedOwn );
-	Place( pAdv, feedOwn, cx, 282, 220, 24 );
+	Place( pAdv, feedOwn, cx, 66, 366, 22 );
 	feedInfo.szName = "Who helped (if sent)";
 	feedInfo.LinkCvar( "hud_deathnotice_info" );
 	Track( feedInfo );
-	Place( pAdv, feedInfo, cx, 304, 220, 24 );
+	Place( pAdv, feedInfo, cx, 88, 366, 22 );
 
-	LabelAt( pAdv, lRadar, "Radar", cx - 10, 338, 230, 22 );
-	lRadar.color = BrightText;
-	LabelAt( pAdv, lRadarZoom, "Zoom", cx, 362, 60, 24 );
+	LabelAt( pAdv, lRadar, "Radar", cx, 131, 366, 22 );
+	lRadar.color = BrightControl;
+	LabelAt( pAdv, lRadarZoom, "Zoom", cx, 156, 130, 24 );
 	radarZoom.AddItem( "Original", "1" );
 	radarZoom.AddItem( "Closer (1.5x)", "1.5" );
 	radarZoom.AddItem( "Closest (2x)", "2" );
 	radarZoom.AddItem( "Wider (0.75x)", "0.75" );
 	radarZoom.LinkCvar( "cl_radar_zoom" );
 	Track( radarZoom );
-	Place( pAdv, radarZoom, cx + 60, 362, 160, 24 );
+	Place( pAdv, radarZoom, cx + 134, 156, 204, 24 );
 	// the map under the dots, turning with you (client hud/radar_map.cpp): the overview picture of
 	// the map, or on maps without one the places you can walk, found as you play
-	LabelAt( pAdv, lRadarMap, "Map", cx, 390, 60, 24 );
+	LabelAt( pAdv, lRadarMap, "Map", cx, 184, 130, 24 );
 	radarMap.AddItem( "Off (original)", "0" );
 	radarMap.AddItem( "Map picture", "1" );
 	radarMap.AddItem( "Drawn by the game", "2" );
 	radarMap.LinkCvar( "cl_radar_map" );
 	Track( radarMap );
-	Place( pAdv, radarMap, cx + 60, 390, 160, 24 );
+	Place( pAdv, radarMap, cx + 134, 184, 204, 24 );
 	radarNames.szName = "Names";
 	radarNames.LinkCvar( "cl_radar_names" );
 	Track( radarNames );
-	Place( pAdv, radarNames, cx, 418, 70, 24 );
+	Place( pAdv, radarNames, cx, 214, 96, 24 );
 	radarHealth.szName = "Health";
 	radarHealth.LinkCvar( "cl_radar_health" );
 	Track( radarHealth );
-	Place( pAdv, radarHealth, cx + 70, 418, 72, 24 );
+	Place( pAdv, radarHealth, cx + 100, 214, 104, 24 );
 	radarDeaths.szName = "X fallen";
 	radarDeaths.LinkCvar( "cl_radar_deaths" );
 	Track( radarDeaths );
-	Place( pAdv, radarDeaths, cx + 142, 418, 84, 24 );
+	Place( pAdv, radarDeaths, cx + 212, 214, 150, 24 );
 
 	// Discord: the map and server you play on (engine cl_discord.c, the Discord app on this Mac)
 	discord.szName = "Show my game in Discord";
 	discord.LinkCvar( "cl_discord" );
 	Track( discord );
-	Place( pAdv, discord, cx - 10, 452, 236, 24 );
+	Place( pAdv, discord, cx, 402, 366, 24 );
 	// the game shows in Discord only through an "application" someone made on Discord's site: none
 	// comes with the game, everyone can make their own (free, a minute) and put its number here
-	LabelAt( pAdv, lDiscordId, "App ID", cx, 480, 54, 24 );
+	LabelAt( pAdv, lDiscordId, "App ID", cx + 22, 430, 108, 24 );
 	lDiscordId.bSmall = true;
 	discordId.iMaxLength = 21;
 	discordId.LinkCvar( "discord_appid" );
 	Track( discordId );
-	Place( pAdv, discordId, cx + 54, 480, 112, 24 );
-	btnDiscordInfo.szName = "How?";
+	Place( pAdv, discordId, cx + 134, 430, 204, 24 );
+	btnDiscordInfo.szName = "?";
 	btnDiscordInfo.onReleased = VoidCb( &CSteamOptions::ShowDiscordInfo );
-	Place( pAdv, btnDiscordInfo, cx + 172, 480, 54, 24 );
+	Place( pAdv, btnDiscordInfo, cx + 342, 430, 24, 24 );
 	discordInfoBox.szTitle = "Your game in Discord";
-	discordInfoBox.SetDialogSize( 520, 420 );
+	discordInfoBox.SetDialogSize( 540, 420 );
+	static const SteamSection discordParts[] = { { "How to set it up", 1, 1 }, { "What your friends see", 2, 2 } };
+	discordInfoBox.SetSections( discordParts, 2 );
 	discordInfoBox.SetMessage(
 		"Discord shows a game only through an \"application\" made on its website. "
 		"None comes with this game: you make your own. It is free and takes a minute.\n\n"
@@ -1830,20 +1930,27 @@ void CSteamOptions::ResetGamePage()
 	zoomSmooth.SelectValue( "0" ); zoomSmooth.SetCvarString( "0" );
 }
 
+void CSteamOptions::PlaceBottom( int w, int h )
+{
+	btnOK.SetRect( w - 3 * 80 - 4, h - 36, 72, 24 );
+	btnCancel.SetRect( w - 2 * 80 - 4, h - 36, 72, 24 );
+	btnApply.SetRect( w - 80 - 4, h - 36, 72, 24 );
+	btnAbout.SetRect( 12, h - 36, 80, 24 );
+}
+
 void CSteamOptions::FitToTab()
 {
-	// Multiplayer and Extras: wider and taller; Video: wider (its "In the game" column)
-	bool custom = tabs.Selected() == CUSTOM_TAB || tabs.Selected() == MULTI_TAB;
-	bool wide = custom || tabs.Selected() == VIDEO_TAB;
-	int w = OPT_W + ( wide ? CUSTOM_EXTRA_W : 0 ), h = OPT_H + ( custom ? CUSTOM_EXTRA_H : 0 );
+	// Multiplayer and Extras: wider and taller; Video: wider (its right column)
+	int t = tabs.Selected();
+	bool wide = t == CUSTOM_TAB || t == MULTI_TAB || t == VIDEO_TAB;
+	int w = OPT_W + ( wide ? CUSTOM_EXTRA_W : 0 ) + ( t == CUSTOM_TAB ? EXTRAS_MORE_W : 0 );
+	int h = OPT_H + ( t == CUSTOM_TAB ? CUSTOM_EXTRA_H : t == MULTI_TAB ? MULTI_EXTRA_H : 0 );
 	if( w == m_iW && h == m_iH ) return;
 	m_iW = w; m_iH = h;
 	tabs.SetRect( 8, 32, w - 16, h - 32 - 44 );
 	CSteamPage *pages[] = { &pMulti, &pKeys, &pMouse, &pAudio, &pVideo, &pVoice, &pLock, &pAdv };
 	for( CSteamPage *pg : pages ) pg->SetRect( PAGE_X, PAGE_Y, w - PAGE_X * 2, h - PAGE_Y - 46 );
-	btnOK.SetRect( w - 3 * 80 - 4, h - 36, 72, 24 );
-	btnCancel.SetRect( w - 2 * 80 - 4, h - 36, 72, 24 );
-	btnApply.SetRect( w - 80 - 4, h - 36, 72, 24 );
+	PlaceBottom( w, h );
 	VidInit();
 }
 

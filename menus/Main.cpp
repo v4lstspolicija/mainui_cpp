@@ -357,7 +357,7 @@ void CMenuMain::_Init( void )
 	SteamStyle( stServers, T( "Servers" ));
 	stServers.eTextAlignment = QM_RIGHT;
 	stServers.iFlags = 0; // no shadow; grey, white under the mouse, like the Steam mark's pictures
-	stServers.colorBase = PackRGBA( 190, 190, 190, 255 );
+	stServers.colorBase = PackRGBA( 148, 148, 148, 255 ); // the Steam mark's own grey
 	stServers.colorFocus = PackRGBA( 255, 255, 255, 255 );
 	stServers.onReleased = UI_InternetGames_Menu;
 	AddItem( stServers );
@@ -449,7 +449,7 @@ void CMenuMain::VidInit( bool connected )
 		if( !stFont || tall != stTall || stGen != g_FontMgr->m_iGeneration )
 		{
 			stFont = CFontBuilder( "Trebuchet MS Bold", 24 * uiStatic.scaleY, 1000 ).Create();
-			svFont = CFontBuilder( "Tahoma", 13 * uiStatic.scaleY, 700 ).Create();
+			svFont = CFontBuilder( "Tahoma Bold", 12 * uiStatic.scaleY, 700 ).Create(); // the real bold face (plain "Tahoma" drew thin)
 			stTall = tall;
 			stGen = g_FontMgr->m_iGeneration;
 		}
@@ -484,12 +484,13 @@ void CMenuMain::VidInit( bool connected )
 	stLogo.SetRect( sx - 3, 730, 207, 32 );
 	// in the corner, as small as the Windows build's (measured from its screenshot: 90x15, 21 from the
 	// right and bottom edges, "Servers" in small bold letters just above it)
-	stSteam.SetRect( uiStatic.width - 90 - 21, 768 - 21 - 15, 90, 15 );
+	// (the picture is 196x32 with its left 74 px empty: drawn 137x22, the mark itself is 85 wide, as in the Windows build)
+	stSteam.SetRect( uiStatic.width - 137 - 21, 768 - 21 - 22, 137, 22 );
 	// right-aligned with the Steam mark, one row above it
 	// (as wide as the longest translation, "Servidores": no click area far left of the word)
-	stServers.SetRect( uiStatic.width - 180 - 21, 768 - 21 - 15 - 20, 180, 16 );
+	stServers.SetRect( uiStatic.width - 180 - 21, 768 - 21 - 22 - 20, 180, 16 );
 	stServers.font = svFont;
-	stServers.charSize = 13;
+	stServers.charSize = 12;
 
 	// now figure out what's visible
 	resumeGame.SetVisibility( connected );
