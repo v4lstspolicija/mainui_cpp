@@ -94,9 +94,44 @@ public:
 	bool browse = false;     // the "Commands" list: everything, filtered by what is typed
 	int x = 0, y = 0, w = 0, h = 0, rowH = 1, rows = 0;
 	CUtlString typed;
+	bool dragThumb = false; // the scroll bar's thumb is held (it stays under the pointer where it was grabbed)
+	int thumbGrab = 0;
+
+	// a real scroll bar, like the history pane's and the lists' (it was a 3 px marker that couldn't be held)
+	bool HasBar() const { return shown.Count() > rows; }
+	int BarW() const { return HasBar() ? S( 12 ) : 0; }
+	int BarX() const { return x + w - S( 12 ) - S( 2 ); }
+	void Thumb( int &ty, int &th ) const
+	{
+		int track = h - S( 4 ), n = shown.Count();
+		th = Q_max( S( 12 ), track * rows / Q_max( 1, n ));
+		ty = y + S( 2 ) + ( n > rows ? ( track - th ) * top / Q_max( 1, n - rows ) : 0 );
+	}
+	// a click in the bar: on the thumb it is held where grabbed; beside it the thumb jumps under the pointer
+	bool ClickBar()
+	{
+		if( !HasBar() || uiStatic.cursorX < BarX()) return false;
+		int ty, th;
+		Thumb( ty, th );
+		bool on = uiStatic.cursorY >= ty && uiStatic.cursorY < ty + th;
+		thumbGrab = on ? uiStatic.cursorY - ty : th / 2;
+		dragThumb = true;
+		DragThumb();
+		return true;
+	}
+	// every frame: also while the pointer is past the list's edge
+	void DragThumb()
+	{
+		if( !dragThumb ) return;
+		if( !g_bCursorDown || !HasBar()) { dragThumb = false; return; }
+		int ty, th;
+		Thumb( ty, th );
+		int range = Q_max( 1, h - S( 4 ) - th ), n = shown.Count();
+		top = bound( 0, ( uiStatic.cursorY - thumbGrab - y - S( 2 )) * ( n - rows ) / range, n - rows );
+	}
 
 	bool Visible() const { return shown.Count() > 0 || browse; }
-	void Clear() { shown.RemoveAll(); sel = -1; top = 0; }
+	void Clear() { shown.RemoveAll(); sel = -1; top = 0; dragThumb = false; }
 
 	static void Add( const char *name, const char *value, const char *desc, int kind, void *ctx )
 	{
@@ -154,33 +189,37 @@ public:
 			Text( Font(), x + S( 6 ), y + S( 3 ), w - S( 12 ), rowH, "Nothing matches. Type part of a command's or setting's name.", DimText );
 			return;
 		}
-		int nameW = Q_min( w / 3, S( 200 )), valW = S( 90 );
+		DragThumb();
+		int lw = w - BarW(); // the rows leave room for the scroll bar
+		int nameW = Q_min( lw / 3, S( 200 )), valW = S( 90 );
 		const char *alias = T( "(alias)" );
 		NoTranslate raw; // command names and their engine descriptions, as they are
 		for( int i = 0; i < rows && top + i < shown.Count(); i++ )
 		{
 			const sugg_t &e = shown[top + i];
 			int ry = y + S( 3 ) + i * rowH;
-			bool hot = top + i == sel || UI_CursorInRect( x, ry, w, rowH );
-			if( hot ) UI_FillRect( x + S( 2 ), ry, w - S( 4 ), rowH, SelectionBG );
+			bool hot = top + i == sel || ( !dragThumb && UI_CursorInRect( x, ry, lw, rowH ));
+			if( hot ) UI_FillRect( x + S( 2 ), ry, lw - S( 4 ), rowH, SelectionBG );
 			Text( Font(), x + S( 6 ), ry, nameW - S( 8 ), rowH, e.name.String(), BrightText );
 			char v[96] = "";
 			if( e.kind == 1 ) snprintf( v, sizeof( v ), "= %s", e.value.String());
 			else if( e.kind == 2 ) Q_strncpy( v, alias, sizeof( v ));
 			Text( Font(), x + nameW, ry, valW - S( 6 ), rowH, v, BaseText );
-			Text( Font(), x + nameW + valW, ry, w - nameW - valW - S( 8 ), rowH, e.desc.String(), DimText );
+			Text( Font(), x + nameW + valW, ry, lw - nameW - valW - S( 8 ), rowH, e.desc.String(), DimText );
 		}
-		if( shown.Count() > rows ) // where in the list
+		if( HasBar())
 		{
-			int th = Q_max( S( 12 ), h * rows / shown.Count());
-			int ty = y + ( h - th ) * top / Q_max( 1, shown.Count() - rows );
-			UI_FillRect( x + w - S( 5 ), ty, S( 3 ), th, DimText );
+			int sbx = BarX();
+			UI_FillRect( sbx, y + S( 2 ), S( 12 ), h - S( 4 ), ControlBG );
+			int ty, th;
+			Thumb( ty, th );
+			Box( sbx, ty, S( 12 ), th, ControlDarkBG, true );
 		}
 	}
 
 	int RowAtCursor() const
 	{
-		if( !UI_CursorInRect( x, y, w, h )) return -1;
+		if( !UI_CursorInRect( x, y, w - BarW(), h )) return -1;
 		int i = top + ( uiStatic.cursorY - y - S( 3 )) / Q_max( 1, rowH );
 		return shown.IsValidIndex( i ) ? i : -1;
 	}
@@ -871,6 +910,7 @@ bool CSteamConsole::KeyDown( int key )
 		if( key == K_MWHEELUP || key == K_MWHEELDOWN ) { sugg.Scroll( key == K_MWHEELUP ? -WheelRows() : WheelRows()); return true; }
 		if( UI::Key::IsLeftMouse( key ))
 		{
+			if( sugg.ClickBar()) return true;
 			int i = sugg.RowAtCursor();
 			if( i >= 0 ) entry.Accept( i );
 			SetCursorToItem( entry );
