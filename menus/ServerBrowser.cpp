@@ -4883,7 +4883,7 @@ void CMenuServerBrowser::LayoutList( void )
 	btnRefreshAll.SetVisibility( !m_bBlacklistTab );
 	btnUnblock.SetVisibility( m_bBlacklistTab );
 	btnRefreshAll.szName = favTab ? LF( "ServerBrowser_Refresh", "Refresh" ) : LF( "ServerBrowser_RefreshAll", "Refresh all" );
-	filterSummary.SetVisibility( !m_bNoQuery && !favTab ); // Valve's Favorites page has buttons there
+	filterSummary.SetVisibility( false ); // no filter text next to the button: the filters show in Change filters only
 	// the summary may run up to the first button on its right
 	{
 		CMenuBaseItem &next = favTab ? (CMenuBaseItem &)btnAddCurrent : (CMenuBaseItem &)btnQuickRefresh;
