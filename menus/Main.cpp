@@ -354,16 +354,19 @@ void CMenuMain::_Init( void )
 	AddItem( stOptions );
 	AddItem( stQuit );
 	AddItem( stLogo );
+	// the Steam mark and "Servers" in the bottom right corner: off unless ui_steamcorner 1
+	EngFuncs::CvarRegister( "ui_steamcorner", "0", FCVAR_ARCHIVE );
 	SteamStyle( stServers, T( "Servers" ));
 	stServers.eTextAlignment = QM_RIGHT;
 	stServers.iFlags = 0; // no shadow; grey, white under the mouse, like the Steam mark's pictures
-	stServers.colorBase = PackRGBA( 148, 148, 148, 255 ); // the Steam mark's own grey
+	stServers.colorBase = PackRGBA( 148, 148, 148, 128 ); // the Steam mark's own grey, half see-through like it
 	stServers.colorFocus = PackRGBA( 255, 255, 255, 255 );
 	stServers.onReleased = UI_InternetGames_Menu;
 	AddItem( stServers );
 	// Steam's own picture from the game files (grey, white under the mouse): opens the Steam app
 	stSteam.SetPicture( "resource/steam_menu.tga", "resource/steam_menu_mouseover.tga" );
 	stSteam.SetRenderMode( QM_DRAWTRANS, QM_DRAWTRANS, QM_DRAWTRANS );
+	stSteam.colorBase = PackRGBA( 255, 255, 255, 128 ); // half see-through over the background
 	SET_EVENT( stSteam.onReleased, EngFuncs::ShellExecute( "steam://open/main", NULL, false ) );
 	if( EngFuncs::FileExists( "resource/steam_menu.tga" ))
 		AddItem( stSteam );
@@ -491,6 +494,11 @@ void CMenuMain::VidInit( bool connected )
 	stServers.SetRect( uiStatic.width - 180 - 21, 768 - 21 - 22 - 20, 180, 16 );
 	stServers.font = svFont;
 	stServers.charSize = 12;
+	{
+		bool corner = EngFuncs::GetCvarFloat( "ui_steamcorner" ) != 0.0f;
+		stSteam.SetVisibility( corner );
+		stServers.SetVisibility( corner );
+	}
 
 	// now figure out what's visible
 	resumeGame.SetVisibility( connected );

@@ -737,12 +737,69 @@ static const char *TipFor( const char *cvar )
 	return NULL;
 }
 
+// About's picture: the artwork in a Notepad window that now and then types a "tutorial", played
+// from resource/about/about.txt ("<picture> <ms>" a line, looping); only the picture on screen is
+// loaded. No list: just resource/mac.png.
+class CAboutArt : public CMenuBitmap
+{
+public:
+	void Draw() override
+	{
+		if( !m_bRead ) Read();
+		if( m_iSteps > 0 )
+		{
+			// not drawn for a while (the About window was closed): from the start again
+			if( uiStatic.realTime - m_iLastDraw > 500 ) { m_iStep = 0; m_iStepStart = uiStatic.realTime; Use( 0 ); }
+			while( uiStatic.realTime - m_iStepStart >= m_iMs[m_iStep] )
+			{
+				m_iStepStart += m_iMs[m_iStep];
+				m_iStep = ( m_iStep + 1 ) % m_iSteps;
+			}
+			Use( m_iStep );
+			m_iLastDraw = uiStatic.realTime;
+		}
+		CMenuBitmap::Draw();
+	}
+private:
+	enum { MAX_STEPS = 400 };
+	void Read()
+	{
+		m_bRead = true;
+		int len = 0;
+		char *f = (char *)EngFuncs::COM_LoadFile( "resource/about/about.txt", &len );
+		if( !f ) return;
+		const char *p = f;
+		char name[64], ms[16];
+		while( m_iSteps < MAX_STEPS && ( p = EngFuncs::COM_ParseFile( (char *)p, name, sizeof( name ))) != NULL && name[0] )
+		{
+			if( !( p = EngFuncs::COM_ParseFile( (char *)p, ms, sizeof( ms )))) break;
+			snprintf( m_szPic[m_iSteps], sizeof( m_szPic[0] ), "resource/about/%s", name );
+			m_iMs[m_iSteps] = Q_max( 20, atoi( ms ));
+			m_iSteps++;
+		}
+		EngFuncs::COM_FreeFile( f );
+	}
+	void Use( int i )
+	{
+		if( i == m_iShown ) return;
+		// the first picture (the artwork) stays loaded, the typing ones are let go again
+		if( m_iShown > 0 && strcmp( m_szPic[m_iShown], m_szPic[0] )) EngFuncs::PIC_Free( m_szPic[m_iShown] );
+		szPic = m_szPic[i];
+		m_iShown = i;
+	}
+	bool m_bRead = false;
+	int m_iSteps = 0, m_iStep = 0, m_iShown = -1;
+	int m_iMs[MAX_STEPS];
+	char m_szPic[MAX_STEPS][40];
+	double m_iStepStart = 0, m_iLastDraw = -100000;
+};
+
 // About: this Mac version, where it lives and who made the parts it is built on
 class CSteamAbout : public CSteamMessageBox
 {
 public:
 	typedef CSteamMessageBox BaseClass;
-	CSteamAbout() { SetDialogSize( 520, 420 ); }
+	CSteamAbout() { SetDialogSize( 520, 488 ); }
 protected:
 	void _Init() override
 	{
@@ -751,25 +808,25 @@ protected:
 		SetButtons( L( "GameUI_Close" )[0] != 'G' ? L( "GameUI_Close" ) : "Close", NULL );
 		BaseClass::_Init();
 		auto add = [this]( CMenuBaseItem &it, int x, int y, int w, int h ) { it.SetRect( x, y, w, h ); AddItem( it ); };
-		add( card1, 16, 40, 488, 156 );
-		add( card2, 16, 206, 488, 152 );
+		add( card1, 16, 40, 488, 224 );
+		add( card2, 16, 274, 488, 152 );
 		art.SetPicture( "resource/mac.png" );
-		add( art, 28, 52, 132, 132 );
+		add( art, 28, 52, 170, 200 ); // the Notepad pictures are 320x375
 		name.szName = "Counter-Strike for macOS";
 		name.color = SteamUI::BrightControl;
-		add( name, 176, 56, 316, 24 );
+		add( name, 214, 56, 278, 24 );
 		snprintf( m_szVer, sizeof( m_szVer ), "%s " MAC_PORT_VERSION, T( "Client version" ));
 		ver.szName = m_szVer;
-		add( ver, 176, 84, 316, 22 );
+		add( ver, 214, 84, 278, 22 );
 		by.szName = "Made for the Mac by v4lstspolicija";
 		by.color = SteamUI::DimText;
-		add( by, 176, 108, 316, 22 );
+		add( by, 214, 108, 278, 22 );
 		git.szName = "GitHub page";
 		SET_EVENT( git.onReleased, EngFuncs::ShellExecute( "https://github.com/v4lstspolicija/cs16-mac", NULL, false ));
-		add( git, 176, 150, 140, 26 );
+		add( git, 214, 150, 140, 26 );
 		thanks.szName = "Thanks to";
 		thanks.color = SteamUI::BrightControl;
-		add( thanks, 28, 212, 464, 22 );
+		add( thanks, 28, 280, 464, 22 );
 		static const char *who[] =
 		{
 			"Valve: Counter-Strike 1.6 and the GoldSrc engine",
@@ -781,15 +838,15 @@ protected:
 		for( int i = 0; i < 5; i++ )
 		{
 			credit[i].szName = who[i];
-			add( credit[i], 34, 240 + i * 22, 458, 22 );
+			add( credit[i], 34, 308 + i * 22, 458, 22 );
 		}
 		url.szName = "github.com/v4lstspolicija/cs16-mac";
 		url.color = SteamUI::DimText;
 		url.bSmall = true;
-		add( url, 18, 383, 300, 20 );
+		add( url, 18, 451, 300, 20 );
 	}
 	CSteamCard card1, card2;
-	CMenuBitmap art;
+	CAboutArt art;
 	CSteamLabel name, ver, by, thanks, credit[5], url;
 	CSteamButton git;
 	char m_szVer[96];
