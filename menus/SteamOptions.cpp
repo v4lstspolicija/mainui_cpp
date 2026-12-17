@@ -785,6 +785,8 @@ private:
 		// the first picture (the artwork) stays loaded, the typing ones are let go again
 		if( m_iShown > 0 && strcmp( m_szPic[m_iShown], m_szPic[0] )) EngFuncs::PIC_Free( m_szPic[m_iShown] );
 		szPic = m_szPic[i];
+		// hover and click show the same frame (they kept resource/mac.png: the plain picture under the mouse)
+		szFocusPic = szPressPic = m_szPic[i];
 		m_iShown = i;
 	}
 	bool m_bRead = false;
